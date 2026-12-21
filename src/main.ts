@@ -58,6 +58,7 @@ let view: View = 'list'
 let current: SlackMessage | null = null
 let statusLine = 'Loading…'
 let pageCreated = false
+let lastPageError: string | null = null
 // Messages dismissed/marked-read on the glasses. Kept locally (and
 // persisted) because Slack search keeps returning mentions after a
 // mark-read, and the server dismiss set is in-memory only — without
@@ -196,20 +197,16 @@ function voicePage(): CreateStartUpPageContainer {
   })
 }
 
-async function renderGlasses(): Promise<void> {
-  if (!bridge) return
+async function renderGlasses(): Promise<boolean> {
+  if (!bridge) return false
   const page =
     (view === 'recording' || view === 'confirm') && current
       ? voicePage()
       : view === 'detail' && current
         ? detailPage(current)
         : listPage()
-  if (!pageCreated) {
-    const result = await bridge.createStartUpPageContainer(page)
-    pageCreated = result === 0
-    if (!pageCreated) setStatus(`Glasses page create failed (${result})`)
-  } else {
-    await bridge.rebuildPageContainer(
+  const rebuild = () =>
+    bridge!.rebuildPageContainer(
       new RebuildPageContainer({
         containerTotalNum: page.containerTotalNum,
         textObject: page.textObject,
@@ -217,6 +214,42 @@ async function renderGlasses(): Promise<void> {
         menuObject: page.menuObject,
       }),
     )
+  try {
+    if (!pageCreated) {
+      const result = await bridge.createStartUpPageContainer(page)
+      if (result === 0) {
+        pageCreated = true
+        lastPageError = null
+        return true
+      }
+      // Create can fail with 1 (invalid) when a startup page already
+      // exists on the glasses — e.g. after a Vite hot-reload reset
+      // this module's state while the old page stayed up. The page
+      // is there; rebuild is the correct call from here on.
+      if (await rebuild()) {
+        pageCreated = true
+        lastPageError = null
+        return true
+      }
+      lastPageError = `glasses page create failed (${result}) and rebuild failed — wake the glasses or re-scan the QR`
+      setStatus(`Glasses page create failed (${result}) — wake glasses or re-scan QR`)
+      return false
+    }
+    if (await rebuild()) {
+      lastPageError = null
+      return true
+    }
+    // Glasses asleep/disconnected: forget the page so the next
+    // render retries create+rebuild once they're back.
+    pageCreated = false
+    lastPageError = 'glasses page rebuild failed — wake the glasses or re-scan the QR'
+    setStatus('Glasses page rebuild failed — wake glasses or re-scan QR')
+    return false
+  } catch (err) {
+    pageCreated = false
+    lastPageError = `glasses page error: ${err instanceof Error ? err.message : String(err)} — wake the glasses or re-scan the QR`
+    setStatus(lastPageError)
+    return false
   }
 }
 
@@ -239,13 +272,14 @@ async function refresh(reason: string): Promise<void> {
   try {
     const inbox = await fetchInbox()
     messages = inbox.messages.filter((m) => !removedIds.has(m.id))
-    setStatus(
-      inbox.error
-        ? `Server: ${inbox.error}`
-        : `${messages.length} message(s) · ${new Date().toLocaleTimeString()}`,
-    )
     if (view === 'list') await renderGlasses()
     else await updateHeader()
+    setStatus(
+      (inbox.error
+        ? `Server: ${inbox.error}`
+        : `${messages.length} message(s) · ${new Date().toLocaleTimeString()}`) +
+        (lastPageError ? ` · ${lastPageError}` : ''),
+    )
   } catch (err) {
     // Render free tier cold-starts in 30-60s; keep the old list and retry.
     setStatus(`${reason}: ${err instanceof Error ? err.message : String(err)} — retrying`)
@@ -501,7 +535,10 @@ async function initBridge(): Promise<void> {
     return
   }
   bridge.onEvenHubEvent(onGlassesEvent)
-  const saved = await bridge.getLocalStorage(KEY_STORAGE).catch(() => '')
+  const saved =
+    (await bridge.getLocalStorage(KEY_STORAGE).catch(() => '')) ||
+    window.localStorage.getItem(KEY_STORAGE) ||
+    ''
   const savedRemoved = await bridge.getLocalStorage(REMOVED_STORAGE).catch(() => '')
   try {
     const ids = JSON.parse(savedRemoved || window.localStorage.getItem(REMOVED_STORAGE) || '[]') as string[]
@@ -515,14 +552,26 @@ async function initBridge(): Promise<void> {
 
 function wirePhoneUi(): void {
   $('save-key').addEventListener('click', () => {
-    const input = $('key') as HTMLInputElement
-    const key = input.value.trim()
-    if (!key) return
-    setReplyKey(key)
-    input.value = ''
-    void bridge?.setLocalStorage(KEY_STORAGE, key)
-    setStatus('Reply key saved on this phone')
-    void refresh('key saved')
+    void (async () => {
+      const input = $('key') as HTMLInputElement
+      const key = input.value.trim()
+      if (!key) return
+      // Persist first, glasses page second: saving the key must
+      // never depend on (or be reported as failed by) a page
+      // create/rebuild — e.g. glasses asleep, or a startup page
+      // already existing after a hot-reload.
+      setReplyKey(key)
+      input.value = ''
+      try { window.localStorage.setItem(KEY_STORAGE, key) } catch { /* ignore */ }
+      await bridge?.setLocalStorage(KEY_STORAGE, key).catch(() => undefined)
+      ;($('key') as HTMLInputElement).placeholder = 'Key saved — enter to replace'
+      await refresh('key saved')
+      setStatus(
+        lastPageError
+          ? `Reply key saved — ${lastPageError}`
+          : `Reply key saved · ${messages.length} message(s)`,
+      )
+    })()
   })
   $('refresh').addEventListener('click', () => void refresh('manual'))
   $('send').addEventListener('click', () => {
