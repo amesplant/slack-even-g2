@@ -1,4 +1,4 @@
-// Slack Inbox for Even Realities G2 (Even Hub).
+// Fueled Day for Even Realities G2 (Even Hub): hours, plan, and Slack inbox.
 //
 // The phone WebView page (index.html) handles reply-key entry and
 // typed replies; the glasses render native containers on the

@@ -1,4 +1,4 @@
-# Slack Inbox for Even Realities G2
+# Fueled Day for Even Realities G2
 
 Scaffolded 2026-12-20. Same Render backend as the Meta/RayNeo glasses
 apps (`slack-glasses-server.onrender.com`); no new Slack install,
