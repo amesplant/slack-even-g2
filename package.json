@@ -1,13 +1,13 @@
 {
   "name": "slack-even-g2",
   "private": true,
-  "version": "0.4.0",
+  "version": "0.4.1",
   "type": "module",
   "scripts": {
     "dev": "vite --host 0.0.0.0 --port 5173 --strictPort",
     "build": "tsc --noEmit && vite build",
     "check": "tsc --noEmit",
-    "test": "node --test scripts/day-format.check.ts scripts/requests.check.ts",
+    "test": "node --test scripts/day-format.check.ts scripts/requests.check.ts scripts/slackAge.check.ts",
     "pack": "evenhub pack app.json dist -o slack-inbox.ehpk --sdk-ver 0.0.16",
     "sim": "evenhub-simulator http://localhost:5173"
   },

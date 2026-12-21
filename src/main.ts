@@ -91,6 +91,7 @@ import {
   requestsTitle,
   type RequestsResponse,
 } from './requests'
+import { filterRecent } from './slackAge'
 
 const KEY_STORAGE = 'replyKey'
 const REMOVED_STORAGE = 'removedIds'
@@ -118,6 +119,8 @@ type View =
 
 let bridge: EvenAppBridge | null = null
 let messages: SlackMessage[] = []
+// True when the age filter hid every message. The empty list then says why.
+let allTooOld = false
 let view: View = 'day'
 let current: SlackMessage | null = null
 let statusLine = 'Loading…'
@@ -270,7 +273,7 @@ function listPage(): CreateStartUpPageContainer {
         containerID: 2, containerName: 'inbox',
         itemContainer: new ListItemContainerProperty({
           itemCount: Math.max(items.length, 1),
-          itemName: items.length ? items.map(listItemName) : ['(inbox empty)'],
+          itemName: items.length ? items.map(listItemName) : [allTooOld ? 'Nothing in the last day.' : '(inbox empty)'],
         }),
         isEventCapture: 1,
       }),
@@ -879,7 +882,10 @@ function showSelectedOnPhone(): void {
 async function refresh(reason: string): Promise<void> {
   try {
     const inbox = await fetchInbox()
-    messages = inbox.messages.filter((m) => !removedIds.has(m.id))
+    const notRemoved = inbox.messages.filter((m) => !removedIds.has(m.id))
+    messages = filterRecent(notRemoved)
+    // The list says "Nothing in the last day." only when age hid every message.
+    allTooOld = messages.length === 0 && notRemoved.length > 0
     if (view === 'list') await renderGlasses()
     else await updateHeader()
     setStatus(
@@ -893,6 +899,7 @@ async function refresh(reason: string): Promise<void> {
     setStatus(`${reason}: ${err instanceof Error ? err.message : String(err)} — retrying`)
     if (!hasReplyKey()) {
       messages = []
+      allTooOld = false
       // Only redraw the inbox if it is on screen. The dashboard has its
       // own "Not set up" footer, and this must not pull the user off it.
       if (view === 'list') await renderGlasses()
