@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Slack Inbox</title>
+    <style>
+      body { font-family: system-ui, sans-serif; margin: 16px; background: #101010; color: #eee; }
+      h1 { font-size: 20px; }
+      label { display: block; margin: 16px 0 4px; font-size: 14px; color: #aaa; }
+      input, textarea { width: 100%; box-sizing: border-box; padding: 10px; font-size: 16px;
+        background: #1c1c1c; color: #eee; border: 1px solid #444; border-radius: 8px; }
+      button { margin-top: 10px; padding: 10px 18px; font-size: 16px; border: 0;
+        border-radius: 8px; background: #2ea043; color: #fff; }
+      button.secondary { background: #333; }
+      #status { margin-top: 14px; font-size: 14px; color: #9e9; white-space: pre-wrap; }
+      #selected { margin-top: 14px; padding: 10px; background: #1c1c1c; border-radius: 8px;
+        font-size: 14px; white-space: pre-wrap; }
+      .hint { font-size: 13px; color: #888; }
+    </style>
+  </head>
+  <body>
+    <h1>Slack Inbox</h1>
+    <p class="hint">Your mentions, DMs and watched channels render on the G2.
+      Swipe on the temple to scroll, press to open, double-press to go back.
+      In a message: press = mark read, contextual menu (tap, then long-press)
+      = Dismiss / quick replies / Refresh.</p>
+
+    <label for="key">Reply key (same as Render REPLY_KEY — stored on this phone only)</label>
+    <input id="key" type="password" autocomplete="off" placeholder="Enter once" />
+    <button id="save-key">Save key</button>
+    <button id="refresh" class="secondary">Refresh inbox</button>
+
+    <div id="selected">No message open on the glasses yet.</div>
+
+    <label for="reply">Reply to the open message (type here on the phone)</label>
+    <textarea id="reply" rows="3" placeholder="Type a reply…"></textarea>
+    <button id="send">Send reply</button>
+
+    <div id="status"></div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
