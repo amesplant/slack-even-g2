@@ -17,6 +17,19 @@
 // the companion server's /api/transcribe (STT key in Render env).
 // Transcript is shown on the glasses; press sends, double-press
 // cancels — replies post as Ames, so nothing sends unconfirmed.
+//
+// My day (the screen the app opens on): hours worked against hours
+// planned for each project this week, plus today's plan.
+//   - 'day': header, native list (one row per project), footer. Press
+//     opens the project. Tap then long-press opens the flyout menu.
+//   - 'dayDetail': one project, one line per day. Press refreshes.
+//   - 'dayPlan': hours left today and today's events. Press refreshes.
+//   - 'needsReply': meetings with no answer yet. Press refreshes.
+// Hours load once at launch, then only on Refresh or a press in a detail
+// view. The inbox keeps its own 60 second poll. The last answer is
+// cached under 'dayCache', so the dashboard draws before the network
+// answers. The glasses font has no right alignment, so each right-hand
+// text sits in its own container.
 
 import {
   AudioInputSource,
@@ -33,7 +46,9 @@ import {
   type EvenAppBridge,
 } from '@evenrealities/even_hub_sdk'
 import {
+  DayError,
   dismiss,
+  fetchDay,
   fetchInbox,
   hasReplyKey,
   markRead,
@@ -43,18 +58,46 @@ import {
   transcribe,
   type SlackMessage,
 } from './api'
+import {
+  detailLines,
+  footerLeft,
+  footerRight,
+  headerLeft,
+  headerRight,
+  needsReplyCountOf,
+  needsReplyLines,
+  normalizeDay,
+  planLines,
+  rowLine,
+  warningLine,
+  type DayResponse,
+  type Freshness,
+} from './day'
 
 const KEY_STORAGE = 'replyKey'
 const REMOVED_STORAGE = 'removedIds'
+const DAY_CACHE_STORAGE = 'dayCache'
+const NOTICE_MS = 3000
+// The dashboard shows the first warning on a third footer line only when
+// the list is this short. With more rows the footer gets a "!" instead.
+const MAX_ROWS_FOR_WARNING_LINE = 6
 const MAX_LIST_ITEMS = 20 // firmware list limit
 const MAX_ITEM_BYTES = 63 // firmware list item limit (bytes, per simulator changelog)
 const MAX_TEXT_CHARS = 950 // create/rebuild text content limit is 1000
 
-type View = 'list' | 'detail' | 'recording' | 'confirm'
+type View =
+  | 'day'
+  | 'dayDetail'
+  | 'dayPlan'
+  | 'needsReply'
+  | 'list'
+  | 'detail'
+  | 'recording'
+  | 'confirm'
 
 let bridge: EvenAppBridge | null = null
 let messages: SlackMessage[] = []
-let view: View = 'list'
+let view: View = 'day'
 let current: SlackMessage | null = null
 let statusLine = 'Loading…'
 let pageCreated = false
@@ -71,6 +114,19 @@ let recordTimer: ReturnType<typeof setTimeout> | null = null
 let transcript = ''
 const MAX_RECORD_MS = 30000
 
+// My day state.
+let dayData: DayResponse | null = null
+let dayFreshness: Freshness = 'loading'
+let dayError = ''
+let dayLoading = false
+let dayIndex = 0 // row the list last reported as highlighted
+let dayDetailId: string | null = null
+let dayNotice = ''
+let dayNoticeTimer: ReturnType<typeof setTimeout> | null = null
+// Describes the page that is on the glasses. When it still matches
+// after new data, only the texts change, and the list keeps its place.
+let renderedSig = ''
+
 const $ = (id: string) => document.getElementById(id) as HTMLElement
 const statusEl = () => $('status')
 
@@ -86,6 +142,11 @@ function kindLabel(kind: SlackMessage['kind']): string {
 function truncate(text: string, max: number): string {
   const flat = text.replace(/\s+/g, ' ').trim()
   return flat.length <= max ? flat : flat.slice(0, max - 1) + '…'
+}
+
+// Like truncate, but it keeps line breaks. The My day text pages need them.
+function clip(text: string, max: number): string {
+  return text.length <= max ? text : text.slice(0, max - 1) + '…'
 }
 
 function listItemName(msg: SlackMessage): string {
@@ -114,6 +175,16 @@ const MENU = {
   quickThanks: 4,
   refresh: 5,
   back: 6,
+  myDay: 8,
+  // Flyout menu on the My day screens.
+  dayRefresh: 11,
+  dayPlan: 12,
+  dayDetail: 13,
+  inbox: 14,
+  requests: 15,
+  email: 16,
+  closeMenu: 17,
+  needsReply: 18,
 }
 
 function menuObject(): MenuContainerProperty {
@@ -126,8 +197,31 @@ function menuObject(): MenuContainerProperty {
       new MenuItemProperty({ itemName: 'Reply: Thanks', itemID: MENU.quickThanks }),
       new MenuItemProperty({ itemName: 'Refresh', itemID: MENU.refresh }),
       new MenuItemProperty({ itemName: 'Back to list', itemID: MENU.back }),
+      new MenuItemProperty({ itemName: 'My day', itemID: MENU.myDay }),
     ],
   })
+}
+
+// The flyout on the My day screens. Item names may be 32 UTF-8 bytes
+// at most, and the firmware takes 10 items at most. "Needs reply (N)"
+// appears only when N is above 0, so the menu has 7 or 8 items.
+function dayMenuObject(): MenuContainerProperty {
+  const replies = dayData ? needsReplyCountOf(dayData) : 0
+  const items = [
+    new MenuItemProperty({ itemName: 'Refresh hours now', itemID: MENU.dayRefresh }),
+    new MenuItemProperty({ itemName: "Today's plan", itemID: MENU.dayPlan }),
+  ]
+  if (replies > 0) {
+    items.push(new MenuItemProperty({ itemName: `Needs reply (${replies})`, itemID: MENU.needsReply }))
+  }
+  items.push(
+    new MenuItemProperty({ itemName: 'Project detail', itemID: MENU.dayDetail }),
+    new MenuItemProperty({ itemName: 'Inbox · Slack', itemID: MENU.inbox }),
+    new MenuItemProperty({ itemName: 'Requests · Teamwork (soon)', itemID: MENU.requests }),
+    new MenuItemProperty({ itemName: 'Email (soon)', itemID: MENU.email }),
+    new MenuItemProperty({ itemName: 'Close menu', itemID: MENU.closeMenu }),
+  )
+  return new MenuContainerProperty({ menuItems: items })
 }
 
 function listPage(): CreateStartUpPageContainer {
@@ -197,14 +291,145 @@ function voicePage(): CreateStartUpPageContainer {
   })
 }
 
+// ---- My day pages ----
+
+function dayList(): string[] {
+  const rows = dayData?.rows.slice(0, MAX_LIST_ITEMS) ?? []
+  return rows.length ? rows.map((r) => rowLine(r)) : ['(no projects this week)']
+}
+
+// The first warning gets its own footer line when the list is short.
+function dayWarningLine(): string | null {
+  if (!dayData || dayData.rows.length > MAX_ROWS_FOR_WARNING_LINE) return null
+  return warningLine(dayData)
+}
+
+function dayFooterLeftText(): string {
+  if (!dayData) return ''
+  if (dayNotice) return dayNotice
+  const warning = dayWarningLine()
+  const base = footerLeft(dayData, { bangForWarning: !warning })
+  return warning ? `${base}\n${warning}` : base
+}
+
+function dayFooterRightText(): string {
+  return dayData ? footerRight(dayData, { freshness: dayFreshness }) : ''
+}
+
+// Text that decides the layout and the menu. If it is unchanged after
+// new data, the page does not need a rebuild.
+function daySignature(): string {
+  return JSON.stringify([
+    dayList(),
+    dayWarningLine() !== null,
+    dayData ? needsReplyCountOf(dayData) : 0,
+  ])
+}
+
+function dayPage(): CreateStartUpPageContainer {
+  const footerH = dayWarningLine() ? 66 : 36
+  const footerY = 288 - footerH
+  return new CreateStartUpPageContainer({
+    containerTotalNum: 5,
+    textObject: [
+      new TextContainerProperty({
+        xPosition: 0, yPosition: 0, width: 288, height: 36,
+        containerID: 1, containerName: 'hdrL',
+        content: dayData ? headerLeft(dayData) : '', isEventCapture: 0,
+      }),
+      new TextContainerProperty({
+        xPosition: 288, yPosition: 0, width: 288, height: 36,
+        containerID: 2, containerName: 'hdrR',
+        content: dayData ? headerRight(dayData) : '', isEventCapture: 0,
+      }),
+      new TextContainerProperty({
+        xPosition: 0, yPosition: footerY, width: 340, height: footerH,
+        containerID: 4, containerName: 'ftrL',
+        content: dayFooterLeftText(), isEventCapture: 0,
+      }),
+      new TextContainerProperty({
+        xPosition: 340, yPosition: footerY, width: 236, height: footerH,
+        containerID: 5, containerName: 'ftrR',
+        content: dayFooterRightText(), isEventCapture: 0,
+      }),
+    ],
+    listObject: [
+      new ListContainerProperty({
+        xPosition: 0, yPosition: 38, width: 576, height: footerY - 40,
+        containerID: 3, containerName: 'day',
+        itemContainer: new ListItemContainerProperty({
+          itemCount: dayList().length,
+          itemName: dayList(),
+        }),
+        isEventCapture: 1,
+      }),
+    ],
+    menuObject: dayMenuObject(),
+  })
+}
+
+// Full-screen text page for My day: loading, no data, project detail,
+// today's plan, and meetings to reply to. A press reaches the app as a
+// textEvent, so one handler covers all of them.
+function dayTextPage(body: string): CreateStartUpPageContainer {
+  return new CreateStartUpPageContainer({
+    containerTotalNum: 1,
+    textObject: [
+      new TextContainerProperty({
+        xPosition: 0, yPosition: 0, width: 576, height: 288,
+        paddingLength: 6,
+        containerID: 1, containerName: 'detail',
+        content: clip(body, MAX_TEXT_CHARS), isEventCapture: 1,
+      }),
+    ],
+    menuObject: dayMenuObject(),
+  })
+}
+
+function dayEmptyPage(): CreateStartUpPageContainer {
+  if (dayFreshness === 'loading') return dayTextPage('Loading hours…')
+  return dayTextPage(
+    `No data yet. Press to retry.${dayError ? `\n\n${dayError}` : ''}`,
+  )
+}
+
+// The bottom lines of every My day text page. Double-press always goes back.
+function dayPageFooter(): string[] {
+  const lines = [`${dayFooterRightText()} · Press: refresh`]
+  if (dayNotice) lines.push(dayNotice)
+  return lines
+}
+
+function dayDetailPage(): CreateStartUpPageContainer {
+  const row = dayData?.rows.find((r) => r.id === dayDetailId)
+  if (!dayData || !row) return dayEmptyPage()
+  return dayTextPage([...detailLines(row, dayData), ...dayPageFooter()].join('\n'))
+}
+
+function dayPlanPage(): CreateStartUpPageContainer {
+  if (!dayData) return dayEmptyPage()
+  return dayTextPage([...planLines(dayData), '', ...dayPageFooter()].join('\n'))
+}
+
+function needsReplyPage(): CreateStartUpPageContainer {
+  if (!dayData) return dayEmptyPage()
+  return dayTextPage([...needsReplyLines(dayData), '', ...dayPageFooter()].join('\n'))
+}
+
+function currentPage(): CreateStartUpPageContainer {
+  if ((view === 'recording' || view === 'confirm') && current) return voicePage()
+  if (view === 'detail' && current) return detailPage(current)
+  if (view === 'day') return dayData ? dayPage() : dayEmptyPage()
+  if (view === 'dayDetail') return dayDetailPage()
+  if (view === 'dayPlan') return dayPlanPage()
+  if (view === 'needsReply') return needsReplyPage()
+  return listPage()
+}
+
 async function renderGlasses(): Promise<boolean> {
+  renderedSig = view === 'day' && dayData ? `day:${daySignature()}` : view
   if (!bridge) return false
-  const page =
-    (view === 'recording' || view === 'confirm') && current
-      ? voicePage()
-      : view === 'detail' && current
-        ? detailPage(current)
-        : listPage()
+  const page = currentPage()
   const rebuild = () =>
     bridge!.rebuildPageContainer(
       new RebuildPageContainer({
@@ -262,6 +487,151 @@ async function updateHeader(): Promise<void> {
   )
 }
 
+// ---- My day logic ----
+
+function isDayView(): boolean {
+  return view === 'day' || view === 'dayDetail' || view === 'dayPlan' || view === 'needsReply'
+}
+
+// Plain text copy of the dashboard for the phone page. It also lets
+// someone check the numbers in a desktop browser, with no glasses.
+function showDayOnPhone(): void {
+  const el = document.getElementById('day-summary')
+  if (!el) return
+  if (!dayData) {
+    el.textContent = dayError || 'No hours loaded yet.'
+    return
+  }
+  el.textContent = [
+    `${headerLeft(dayData)} · ${headerRight(dayData)}`,
+    ...dayList(),
+    dayFooterLeftText() + ' · ' + dayFooterRightText(),
+  ].join('\n')
+}
+
+// Change the dashboard texts in place. The list keeps its scroll
+// position because it is not rebuilt.
+async function updateDayTexts(): Promise<boolean> {
+  if (!bridge) return false
+  const upgrade = (containerID: number, containerName: string, content: string) =>
+    bridge!.textContainerUpgrade(new TextContainerUpgrade({ containerID, containerName, content }))
+  try {
+    const done = await Promise.all([
+      upgrade(1, 'hdrL', dayData ? headerLeft(dayData) : ''),
+      upgrade(2, 'hdrR', dayData ? headerRight(dayData) : ''),
+      upgrade(4, 'ftrL', dayFooterLeftText()),
+      upgrade(5, 'ftrR', dayFooterRightText()),
+    ])
+    return done.every(Boolean)
+  } catch {
+    return false
+  }
+}
+
+// Draw the My day view that is on screen. If only texts changed, update
+// them in place. Otherwise rebuild the page.
+async function renderDay(): Promise<void> {
+  showDayOnPhone()
+  if (!isDayView()) return
+  if (view === 'day' && dayData && pageCreated && renderedSig === `day:${daySignature()}`) {
+    if (await updateDayTexts()) return
+  }
+  await renderGlasses()
+}
+
+async function loadDayCache(): Promise<void> {
+  let raw = ''
+  try { raw = (await bridge?.getLocalStorage(DAY_CACHE_STORAGE)) || '' } catch { /* ignore */ }
+  if (!raw) {
+    try { raw = window.localStorage.getItem(DAY_CACHE_STORAGE) || '' } catch { /* ignore */ }
+  }
+  if (!raw) return
+  try {
+    const cached = normalizeDay(JSON.parse(raw))
+    if (cached) dayData = cached
+  } catch { /* start without a cache */ }
+}
+
+async function persistDay(): Promise<void> {
+  if (!dayData) return
+  const json = JSON.stringify(dayData)
+  try { window.localStorage.setItem(DAY_CACHE_STORAGE, json) } catch { /* ignore */ }
+  await bridge?.setLocalStorage(DAY_CACHE_STORAGE, json).catch(() => undefined)
+}
+
+// Fetch hours. Cached numbers stay on screen while the request runs,
+// and stay if it fails. The footer says which one the numbers are.
+async function refreshDay(reason: string): Promise<void> {
+  if (dayLoading) return
+  dayLoading = true
+  dayFreshness = 'loading'
+  dayError = ''
+  await renderDay()
+  try {
+    const data = normalizeDay(await fetchDay())
+    if (!data) throw new DayError('offline', 'Day: unexpected response')
+    dayData = data
+    dayFreshness = 'fresh'
+    await persistDay()
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err)
+    dayFreshness = err instanceof DayError && err.kind === 'notConfigured' ? 'notConfigured' : 'offline'
+    dayError = message
+    setStatus(`My day (${reason}): ${message}`)
+  } finally {
+    dayLoading = false
+  }
+  if (dayDetailId && !dayData?.rows.some((r) => r.id === dayDetailId)) {
+    // The project is gone from the new data. Go back to the list.
+    dayDetailId = null
+    if (view === 'dayDetail') view = 'day'
+  }
+  await renderDay()
+}
+
+async function backToDay(): Promise<void> {
+  view = 'day'
+  current = null
+  dayDetailId = null
+  showSelectedOnPhone()
+  await renderGlasses()
+}
+
+async function openDayDetail(index: number): Promise<void> {
+  const row = dayData?.rows[index]
+  if (!row) return
+  dayIndex = index
+  dayDetailId = row.id
+  view = 'dayDetail'
+  // A press can reach the app twice. Stop the second one from
+  // counting as a refresh press on the new page.
+  lastPressAt = Date.now()
+  await renderGlasses()
+}
+
+async function openDayPlan(): Promise<void> {
+  view = 'dayPlan'
+  await renderGlasses()
+}
+
+async function openNeedsReply(): Promise<void> {
+  view = 'needsReply'
+  await renderGlasses()
+}
+
+// One-line notice for the "(soon)" menu items. The dashboard footer
+// shows it for a moment. Text pages show it on their last line.
+function showNotice(text: string): void {
+  dayNotice = text
+  if (dayNoticeTimer) clearTimeout(dayNoticeTimer)
+  dayNoticeTimer = setTimeout(() => {
+    dayNotice = ''
+    dayNoticeTimer = null
+    void renderDay()
+  }, NOTICE_MS)
+  void renderDay()
+}
+
 function showSelectedOnPhone(): void {
   $('selected').textContent = current
     ? `${kindLabel(current.kind)} · ${current.author} · ${current.channel} · ${current.time}\n${current.text}`
@@ -285,8 +655,9 @@ async function refresh(reason: string): Promise<void> {
     setStatus(`${reason}: ${err instanceof Error ? err.message : String(err)} — retrying`)
     if (!hasReplyKey()) {
       messages = []
-      view = 'list'
-      await renderGlasses()
+      // Only redraw the inbox if it is on screen. The dashboard has its
+      // own "Not set up" footer, and this must not pull the user off it.
+      if (view === 'list') await renderGlasses()
     }
     setTimeout(() => void refresh('retry'), 15000)
   }
@@ -441,6 +812,14 @@ function pressAction(): void {
   if (view === 'recording') { lastPressAt = now; void stopVoiceReply() }
   else if (view === 'confirm') { lastPressAt = now; void sendVoiceReply() }
   else if (view === 'detail') pressMarkRead()
+  else if (view === 'dayDetail' || view === 'dayPlan' || view === 'needsReply') {
+    lastPressAt = now
+    void refreshDay('press')
+  } else if (view === 'day' && !dayData) {
+    // The no-data page is text, so a press lands here.
+    lastPressAt = now
+    void refreshDay('press')
+  }
 }
 
 function doublePressAction(): void {
@@ -448,6 +827,12 @@ function doublePressAction(): void {
     void cancelVoiceReply('Voice reply cancelled')
   } else if (view === 'detail') {
     void backToList()
+  } else if (view === 'dayDetail' || view === 'dayPlan' || view === 'needsReply') {
+    void backToDay()
+  } else if (view === 'day') {
+    // Only the no-data text page gets here. The list sends double-press
+    // as a sysEvent. Same exit dialog as the inbox.
+    void bridge?.shutDownPageContainer(1)
   }
 }
 
@@ -488,6 +873,31 @@ function onGlassesEvent(event: {
       case MENU.back:
         void backToList()
         break
+      case MENU.myDay:
+        if (view === 'list' || view === 'detail') void backToDay()
+        break
+      case MENU.dayRefresh:
+        void refreshDay('menu')
+        break
+      case MENU.dayPlan:
+        if (isDayView()) void openDayPlan()
+        break
+      case MENU.needsReply:
+        if (isDayView()) void openNeedsReply()
+        break
+      case MENU.dayDetail:
+        if (isDayView()) void openDayDetail(dayIndex)
+        break
+      case MENU.inbox:
+        if (isDayView()) void backToList()
+        break
+      case MENU.requests:
+      case MENU.email:
+        if (isDayView()) showNotice('Coming soon')
+        break
+      case MENU.closeMenu:
+        // The firmware closes the menu when an item is chosen.
+        break
     }
     return
   }
@@ -503,8 +913,13 @@ function onGlassesEvent(event: {
 
   if (event.listEvent) {
     const type = event.listEvent.eventType ?? OsEventTypeList.CLICK_EVENT
-    if (type === OsEventTypeList.CLICK_EVENT && view === 'list') {
-      void openMessage(event.listEvent.currentSelectItemIndex ?? 0)
+    const index = event.listEvent.currentSelectItemIndex
+    if (view === 'day') {
+      // Remember the highlighted row for the "Project detail" menu item.
+      if (typeof index === 'number') dayIndex = index
+      if (type === OsEventTypeList.CLICK_EVENT) void openDayDetail(index ?? 0)
+    } else if (type === OsEventTypeList.CLICK_EVENT && view === 'list') {
+      void openMessage(index ?? 0)
     }
     return
   }
@@ -513,7 +928,7 @@ function onGlassesEvent(event: {
   if (!sys) return
   const type = sys.eventType ?? OsEventTypeList.CLICK_EVENT
   if (type === OsEventTypeList.DOUBLE_CLICK_EVENT) {
-    if (view === 'list') {
+    if (view === 'list' || view === 'day') {
       // Root page: mode 1 = system exit-confirmation dialog (QA requirement).
       void bridge?.shutDownPageContainer(1)
     } else doublePressAction()
@@ -565,6 +980,7 @@ function wirePhoneUi(): void {
       try { window.localStorage.setItem(KEY_STORAGE, key) } catch { /* ignore */ }
       await bridge?.setLocalStorage(KEY_STORAGE, key).catch(() => undefined)
       ;($('key') as HTMLInputElement).placeholder = 'Key saved — enter to replace'
+      void refreshDay('key saved')
       await refresh('key saved')
       setStatus(
         lastPageError
@@ -574,6 +990,7 @@ function wirePhoneUi(): void {
     })()
   })
   $('refresh').addEventListener('click', () => void refresh('manual'))
+  $('refresh-day').addEventListener('click', () => void refreshDay('manual'))
   $('send').addEventListener('click', () => {
     const box = $('reply') as HTMLTextAreaElement
     const text = box.value.trim()
@@ -591,7 +1008,12 @@ function wirePhoneUi(): void {
 async function main(): Promise<void> {
   wirePhoneUi()
   await initBridge()
+  // Draw the dashboard from the last answer first. Fresh hours replace
+  // it when the request finishes.
+  await loadDayCache()
   await renderGlasses()
+  showDayOnPhone()
+  void refreshDay('load')
   await refresh('load')
   setInterval(() => void refresh('poll'), 60000)
 }
