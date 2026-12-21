@@ -6,8 +6,10 @@ scopes, or approval. The reply key is entered once on the phone page
 and stored via Even bridge local storage — never in code.
 
 **Status: typechecks, builds, and packages into `slack-inbox.ehpk`
-(38 KB) on Linux. Simulator run pending WebKitGTK libs on this VM;
-not yet run on hardware.**
+(39 KB) on Linux. First hardware run 2026-12-21 (Prototype-mode QR
+sideload from Ames's Windows laptop): inbox loads, 30 messages render.
+Fixes from that test are in code, not yet pushed/retested — see below.**
+
 
 ## What it does
 
@@ -29,9 +31,22 @@ not yet run on hardware.**
   this, first sideload would have failed to load the inbox and to
   reply/dismiss.
 - **Voice reply is not wired up**: the SDK exposes raw mic PCM
-  (16 kHz s16le) only — no speech-recognition API. Replies are
-  typed on the phone or canned quick replies. (Even ships an `asr`
-  template; that route means running your own ASR endpoint.)
+  (16 kHz s16le) only — no speech-recognition API; Even's official
+  `asr` template is capture scaffolding with a stub transcriber, so
+  every voice app brings its own STT backend (Deepgram/Whisper/etc.
+  via a server endpoint). Replies are typed on the phone or canned
+  quick replies until Ames picks an STT route (key + per-minute cost
+  live server-side, e.g. on the Render companion server).
+- **2026-12-21 hardware fixes**: (1) single press in detail did
+  nothing — press on a text container arrives as `textEvent`, not
+  `sysEvent` (double/long-press are sysEvents, which is why they
+  worked); handler now covers both, debounced. (2) Menu mark-read/
+  dismiss didn't clear the message — removal waited on the server
+  POST and refresh resurrected it (Slack search returns mentions
+  after mark-read; server dismiss set is in-memory). Now removal is
+  optimistic + persisted locally (`removedIds` in bridge storage),
+  server sync is best-effort, and failures / missing reply key are
+  surfaced on the phone status line and list header.
 
 ## Platform facts (verified 2026-12-20)
 

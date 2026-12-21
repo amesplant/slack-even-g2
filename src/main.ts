@@ -7,6 +7,10 @@
 //     press = open, double-press = exit dialog on root page)
 //   - Detail page: full text container (firmware scrolls overflow),
 //     press = mark read + back, double-press = back, contextual
+//     NOTE: a press on the detail text container arrives as a
+//     textEvent, NOT sysEvent (double/long-press are sysEvents).
+//     Handling only sysEvent made ring/temple single-press a no-op
+//     on hardware (2026-12-21) while double-press/menu worked.
 //     menu (tap then long-press) = Dismiss / quick replies / Refresh
 // Voice reply is not wired up: the SDK exposes raw mic PCM only, no
 // speech-recognition API, so replies are typed on the phone or sent
@@ -36,6 +40,7 @@ import {
 } from './api'
 
 const KEY_STORAGE = 'replyKey'
+const REMOVED_STORAGE = 'removedIds'
 const MAX_LIST_ITEMS = 20 // firmware list limit
 const MAX_ITEM_BYTES = 63 // firmware list item limit (bytes, per simulator changelog)
 const MAX_TEXT_CHARS = 950 // create/rebuild text content limit is 1000
@@ -48,6 +53,12 @@ let view: View = 'list'
 let current: SlackMessage | null = null
 let statusLine = 'Loading…'
 let pageCreated = false
+// Messages dismissed/marked-read on the glasses. Kept locally (and
+// persisted) because Slack search keeps returning mentions after a
+// mark-read, and the server dismiss set is in-memory only — without
+// this, refresh resurrects messages Ames already dealt with.
+let removedIds = new Set<string>()
+let lastPressAt = 0
 
 const $ = (id: string) => document.getElementById(id) as HTMLElement
 const statusEl = () => $('status')
@@ -189,7 +200,7 @@ function showSelectedOnPhone(): void {
 async function refresh(reason: string): Promise<void> {
   try {
     const inbox = await fetchInbox()
-    messages = inbox.messages
+    messages = inbox.messages.filter((m) => !removedIds.has(m.id))
     setStatus(
       inbox.error
         ? `Server: ${inbox.error}`
@@ -225,28 +236,57 @@ async function backToList(): Promise<void> {
   await renderGlasses()
 }
 
+async function persistRemoved(): Promise<void> {
+  const ids = [...removedIds].slice(-200)
+  removedIds = new Set(ids)
+  try { window.localStorage.setItem(REMOVED_STORAGE, JSON.stringify(ids)) } catch { /* ignore */ }
+  await bridge?.setLocalStorage(REMOVED_STORAGE, JSON.stringify(ids)).catch(() => undefined)
+}
+
 async function actOnCurrent(action: string, fn: (m: SlackMessage) => Promise<void>): Promise<void> {
   if (!current) {
     setStatus(`${action}: open a message first`)
     return
   }
   const msg = current
+  const removes = action === 'Dismiss' || action === 'Mark read'
+  if (removes) {
+    // Optimistic: gone from the glasses immediately, whatever Slack
+    // or the server says (mark-read scopes may be missing; the key
+    // may not be entered yet). Server sync is best-effort after.
+    removedIds.add(msg.id)
+    messages = messages.filter((m) => m.id !== msg.id)
+    await persistRemoved()
+    await backToList()
+  }
+  if (!hasReplyKey()) {
+    setStatus(removes
+      ? `${action}: removed here — enter reply key on phone to sync`
+      : `${action}: enter reply key on phone first`)
+    return
+  }
   try {
     await fn(msg)
     setStatus(`${action} done`)
-    if (action === 'Dismiss' || action === 'Mark read') {
-      messages = messages.filter((m) => m.id !== msg.id)
-      await backToList()
-    }
-    void refresh(action)
   } catch (err) {
-    setStatus(`${action} failed: ${err instanceof Error ? err.message : String(err)}`)
-    await renderGlasses()
+    // Surface on phone status + list header; message stays removed
+    // locally for dismiss/mark-read even if Slack-side sync failed.
+    setStatus(`${action} sync failed: ${err instanceof Error ? err.message : String(err)}${removes ? ' (removed here)' : ''}`)
   }
+  if (view === 'list') await renderGlasses()
+}
+
+function pressMarkRead(): void {
+  // A press may surface as both textEvent and sysEvent; act once.
+  const now = Date.now()
+  if (now - lastPressAt < 900) return
+  lastPressAt = now
+  void actOnCurrent('Mark read', markRead)
 }
 
 function onGlassesEvent(event: {
   listEvent?: { eventType?: OsEventTypeList; currentSelectItemIndex?: number }
+  textEvent?: { eventType?: OsEventTypeList }
   sysEvent?: { eventType?: OsEventTypeList }
   menuItemClickEvent?: { itemID?: number }
 }): void {
@@ -274,6 +314,15 @@ function onGlassesEvent(event: {
     return
   }
 
+  // Detail page press: the event-capture container is text, so a
+  // ring/temple single press lands here, not in sysEvent.
+  if (event.textEvent) {
+    const type = event.textEvent.eventType ?? OsEventTypeList.CLICK_EVENT
+    if (type === OsEventTypeList.CLICK_EVENT && view === 'detail') pressMarkRead()
+    else if (type === OsEventTypeList.DOUBLE_CLICK_EVENT && view === 'detail') void backToList()
+    return
+  }
+
   if (event.listEvent) {
     const type = event.listEvent.eventType ?? OsEventTypeList.CLICK_EVENT
     if (type === OsEventTypeList.CLICK_EVENT && view === 'list') {
@@ -290,7 +339,7 @@ function onGlassesEvent(event: {
     // Root page: mode 1 = system exit-confirmation dialog (QA requirement).
     else void bridge?.shutDownPageContainer(1)
   } else if (type === OsEventTypeList.CLICK_EVENT && view === 'detail') {
-    void actOnCurrent('Mark read', markRead)
+    pressMarkRead()
   }
 }
 
@@ -308,6 +357,11 @@ async function initBridge(): Promise<void> {
   }
   bridge.onEvenHubEvent(onGlassesEvent)
   const saved = await bridge.getLocalStorage(KEY_STORAGE).catch(() => '')
+  const savedRemoved = await bridge.getLocalStorage(REMOVED_STORAGE).catch(() => '')
+  try {
+    const ids = JSON.parse(savedRemoved || window.localStorage.getItem(REMOVED_STORAGE) || '[]') as string[]
+    if (Array.isArray(ids)) removedIds = new Set(ids)
+  } catch { /* start fresh */ }
   if (saved) {
     setReplyKey(saved)
     ;($('key') as HTMLInputElement).placeholder = 'Key saved — enter to replace'
