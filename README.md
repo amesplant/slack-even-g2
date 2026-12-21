@@ -21,7 +21,8 @@ Fixes from that test are in code, not yet pushed/retested — see below.**
 - **My day** (v0.3.0): the app opens on a dashboard of weekly hours per
   project. See the My day section below.
 - **Glasses list page**: header (counts by kind) + native list of
-  mentions/DMs/watched-channel posts. Swipe temple/ring to move
+  mentions/DMs/watched-channel posts. The list shows only the last 24
+  hours (v0.4.1). A message with no date stays. Swipe temple/ring to move
   focus, press to open, double-press for the system exit dialog.
 - **Detail page**: full message in a scrolling text container.
   Press = mark read + back; double-press = back and clear (v0.3.2:
