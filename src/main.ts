@@ -69,6 +69,7 @@ import {
   normalizeDay,
   planLines,
   rowLine,
+  visibleRows,
   warningLine,
   type DayResponse,
   type Freshness,
@@ -294,13 +295,13 @@ function voicePage(): CreateStartUpPageContainer {
 // ---- My day pages ----
 
 function dayList(): string[] {
-  const rows = dayData?.rows.slice(0, MAX_LIST_ITEMS) ?? []
+  const rows = dayData ? visibleRows(dayData).slice(0, MAX_LIST_ITEMS) : []
   return rows.length ? rows.map((r) => rowLine(r)) : ['(no projects this week)']
 }
 
 // The first warning gets its own footer line when the list is short.
 function dayWarningLine(): string | null {
-  if (!dayData || dayData.rows.length > MAX_ROWS_FOR_WARNING_LINE) return null
+  if (!dayData || visibleRows(dayData).length > MAX_ROWS_FOR_WARNING_LINE) return null
   return warningLine(dayData)
 }
 
@@ -598,7 +599,8 @@ async function backToDay(): Promise<void> {
 }
 
 async function openDayDetail(index: number): Promise<void> {
-  const row = dayData?.rows[index]
+  // The list shows only the visible rows, so the index counts those.
+  const row = dayData ? visibleRows(dayData)[index] : undefined
   if (!row) return
   dayIndex = index
   dayDetailId = row.id

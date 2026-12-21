@@ -66,7 +66,8 @@ menu choice away.
 one row per project. Each row has the name, hours logged and planned,
 a 10-cell bar, and the hours left. Overhead and investment rows use the
 same format. A planned row adds the word `planned` when the line has
-room. A project with no hours yet shows `--`. The bottom line shows
+room. A project with no hours yet shows `--`. A row with no target and no
+logged hours is hidden. A row with logged hours above 0 stays. The bottom line shows
 `Today 1.3h · 7.7h to go` on the left and `Updated 6:47a` on the right.
 
 **Gestures.**
@@ -77,6 +78,8 @@ room. A project with no hours yet shows `--`. The bottom line shows
 4. Double-press opens the system exit dialog, as it does on the inbox list.
 
 On a project page, press refreshes the hours and double-press goes back.
+The page lists Monday to Friday always. It lists Saturday and Sunday only
+when that day has logged hours above 0. A leave day shows `leave`.
 
 **The flyout menu.** The items are `Refresh hours now`, `Today's plan`,
 `Needs reply (N)`, `Project detail`, `Inbox · Slack`,
@@ -119,7 +122,7 @@ fields `needsReply`, `needsReplyCount`, and `rsvp` on each event drive
 the reply notice. A missing field counts as zero or empty.
 
 **Try it without the server.** Mock mode returns the sample week in
-`src/dayMock.ts`. It has five rows, a leave day on 25 December, five
+`src/dayMock.ts`. It has six rows, and the dashboard hides one of them, a leave day on 25 December, five
 events, and two meetings that need a reply. Use either switch:
 
 ```bash

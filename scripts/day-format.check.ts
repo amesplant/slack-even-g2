@@ -14,6 +14,7 @@ import {
   headerLeft,
   headerRight,
   isLeaveDay,
+  isRowVisible,
   MAX_ITEM_BYTES,
   needsReplyCountOf,
   needsReplyLines,
@@ -23,6 +24,7 @@ import {
   replyNotice,
   rowLine,
   rsvpMark,
+  visibleRows,
   warningLine,
   type DayResponse,
   type DayRow,
@@ -48,6 +50,20 @@ test('fmtHours rounds half up to one decimal and never shows -0.0', () => {
   assert.equal(fmtHours(0), '0.0')
   assert.equal(fmtHours(-0.04), '0.0')
   assert.equal(fmtHours(-1.25), '-1.3')
+})
+
+test('fmtHours rounds 1.25 to 1.3 and 7.75 to 7.8', () => {
+  assert.equal(fmtHours(1.25), '1.3')
+  assert.equal(fmtHours(7.75), '7.8')
+  assert.equal(fmtHours(0.05), '0.1')
+})
+
+test('fmtHours rounds every two-decimal value that ends in 5 up, with no float errors', () => {
+  for (let i = 0; i <= 3200; i++) {
+    const value = (i * 10 + 5) / 100 // 0.05, 0.15, ... 320.05
+    const expected = ((i + 1) / 10).toFixed(1)
+    assert.equal(fmtHours(value), expected, String(value))
+  }
 })
 
 test('fmtHours shows -- for a missing value', () => {
@@ -201,6 +217,52 @@ test('detailLines lists every day, including 0 hours and leave days', () => {
   assert.ok(lines.includes('Tue 22  0.0h'))
   assert.ok(lines.includes('Fri 25  leave'))
   assert.equal(lines.at(-1), 'Total 1.0h')
+})
+
+test('detailLines hides Saturday and Sunday with no hours, and always lists Monday to Friday', () => {
+  const lines = detailLines(MOCK_DAY.rows[1], MOCK_DAY)
+  assert.ok(!lines.some((l) => l.startsWith('Sat') || l.startsWith('Sun')))
+  for (const d of ['Mon 21', 'Tue 22', 'Wed 23', 'Thu 24', 'Fri 25']) {
+    assert.ok(lines.some((l) => l.startsWith(d)), d)
+  }
+})
+
+test('detailLines shows a weekend day only when it has hours above 0', () => {
+  const r = row({
+    label: 'Weekend work',
+    daily: [
+      { date: '2026-12-25', logged: 0 },
+      { date: '2026-12-26', logged: 2 },
+      { date: '2026-12-27', logged: 0 },
+    ],
+  })
+  const lines = detailLines(r, { leaveDates: ['2026-12-25'] })
+  assert.ok(lines.includes('Fri 25  leave'))
+  assert.ok(lines.includes('Sat 26  2.0h'))
+  assert.ok(!lines.some((l) => l.startsWith('Sun')))
+})
+
+test('a Monday to Friday day with 0 hours still shows 0.0h', () => {
+  const lines = detailLines(MOCK_DAY.rows[0], MOCK_DAY)
+  assert.ok(lines.includes('Wed 23  0.0h'))
+})
+
+test('isRowVisible hides a row with no target and no hours, and keeps one with logged hours', () => {
+  assert.equal(isRowVisible({ target: 0, logged: 0 }), false)
+  assert.equal(isRowVisible({ target: null, logged: null }), false)
+  assert.equal(isRowVisible({ target: 0, logged: null }), false)
+  assert.equal(isRowVisible({ target: null, logged: 0 }), false)
+  assert.equal(isRowVisible({ target: 0, logged: 0.5 }), true)
+  assert.equal(isRowVisible({ target: null, logged: 0.5 }), true)
+  assert.equal(isRowVisible({ target: 1.5, logged: 0 }), true)
+  assert.equal(isRowVisible({ target: 16, logged: null }), true)
+})
+
+test('visibleRows drops only the empty row in the mock, and the totals stay as sent', () => {
+  assert.equal(MOCK_DAY.rows.length, 6)
+  const labels = visibleRows(MOCK_DAY).map((r) => r.label)
+  assert.deepEqual(labels, ['BAMPFA', 'Credit Karma', 'CZI (3 projects)', 'Company/Internal', 'Investments'])
+  assert.equal(headerRight(MOCK_DAY), 'Week 1.3 / 31.9h')
 })
 
 test('isLeaveDay reads leaveDates and the per-day flag', () => {

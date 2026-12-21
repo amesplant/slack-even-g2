@@ -6,7 +6,8 @@
 
 import type { DayResponse, DayRow, DayRowDaily } from './day'
 
-const DATES = ['2026-12-21', '2026-12-22', '2026-12-23', '2026-12-24', '2026-12-25']
+// Monday to Sunday. The detail page hides Saturday and Sunday when they have no hours.
+const DATES = ['2026-12-21', '2026-12-22', '2026-12-23', '2026-12-24', '2026-12-25', '2026-12-26', '2026-12-27']
 
 // Hours logged on Monday. Every other day is 0.
 function week(monday: number | null): DayRowDaily[] {
@@ -29,6 +30,11 @@ const rows: DayRow[] = [
   {
     id: 'company-internal', label: 'Company/Internal', group: 'overhead', target: 4, kind: 'planned',
     logged: 0.3, remaining: 3.7, loggedToday: 0.3, daily: week(0.3),
+  },
+  {
+    // Target and logged are both 0, so the dashboard hides this row.
+    id: 'unplanned', label: 'Unplanned', group: 'overhead', target: 0, kind: 'planned',
+    logged: 0, remaining: 0, loggedToday: 0, daily: week(0),
   },
   {
     id: 'investments', label: 'Investments', group: 'investment', target: 1.5, kind: 'planned',

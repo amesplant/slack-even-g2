@@ -179,6 +179,17 @@ function hoursLeftText(row: DayRow): string {
   return `${fmtHours(remaining)} left`
 }
 
+// A row with no target and no logged hours is noise, so the dashboard
+// hides it. A row with logged hours above 0 stays. The server totals
+// do not change, because a hidden row adds 0 hours.
+export function isRowVisible(row: Pick<DayRow, 'target' | 'logged'>): boolean {
+  return (row.target ?? 0) > 0 || (row.logged ?? 0) > 0
+}
+
+export function visibleRows(data: Pick<DayResponse, 'rows'>): DayRow[] {
+  return data.rows.filter(isRowVisible)
+}
+
 // One list item, for example "BAMPFA 0.0/16.0 [..........] 16.0 left".
 // The label shrinks first. The whole line never passes maxBytes.
 export function rowLine(
@@ -329,8 +340,16 @@ export function isLeaveDay(
   return entry.leave === true || (data.leaveDates ?? []).includes(entry.date.slice(0, 10))
 }
 
-// The text page for one project. One line per day, then the total. The
-// page has no blank lines because a full screen holds only about ten.
+// True for Saturday and Sunday. Reads the date as a calendar date.
+function isWeekend(date: string): boolean {
+  const d = parseDate(date)
+  return d !== null && (d.getUTCDay() === 0 || d.getUTCDay() === 6)
+}
+
+// The text page for one project. It lists Monday to Friday always. It
+// lists Saturday and Sunday only when that day has logged hours above 0.
+// Leave days show "leave". Then comes the total. The page has no blank
+// lines because a full screen holds only about ten.
 export function detailLines(row: DayRow, data: Pick<DayResponse, 'leaveDates'>): string[] {
   const lines = [row.label, `Target ${fmtHours(row.target)}h`, `Logged ${fmtHours(row.logged)}h`]
   const remaining = remainingOf(row)
@@ -342,6 +361,7 @@ export function detailLines(row: DayRow, data: Pick<DayResponse, 'leaveDates'>):
         : `Remaining ${fmtHours(remaining)}h`,
   )
   for (const entry of row.daily) {
+    if (isWeekend(entry.date) && !(entry.logged !== null && entry.logged > 0)) continue
     const value = isLeaveDay(data, entry) ? 'leave' : `${fmtHours(entry.logged)}h`
     lines.push(`${dayLabel(entry.date)}  ${value}`)
   }
