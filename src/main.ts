@@ -11,7 +11,8 @@
 //     textEvent, NOT sysEvent (double/long-press are sysEvents).
 //     Handling only sysEvent made ring/temple single-press a no-op
 //     on hardware (2026-12-21) while double-press/menu worked.
-//     menu (tap then long-press) = Dismiss / quick replies / Refresh
+//     menu (tap then long-press) = Dismiss / Mark read / Reply by voice /
+//     Refresh / Back to list / My day. Replies use voice only.
 // Voice reply: menu "Reply by voice" records raw mic PCM (16 kHz
 // s16le, g2-microphone permission), wraps it as WAV, and POSTs it to
 // the companion server's /api/transcribe (STT key in Render env).
@@ -113,6 +114,9 @@ let pcmChunks: Uint8Array[] = []
 let pcmBytes = 0
 let recordTimer: ReturnType<typeof setTimeout> | null = null
 let transcript = ''
+// A voice reply problem, shown at the top of the message on the glasses.
+// The phone status line is not visible while the user wears the glasses.
+let detailNote = ''
 const MAX_RECORD_MS = 30000
 
 // My day state.
@@ -172,8 +176,6 @@ const MENU = {
   voice: 7,
   dismiss: 1,
   markRead: 2,
-  quickOnIt: 3,
-  quickThanks: 4,
   refresh: 5,
   back: 6,
   myDay: 8,
@@ -191,11 +193,9 @@ const MENU = {
 function menuObject(): MenuContainerProperty {
   return new MenuContainerProperty({
     menuItems: [
-      new MenuItemProperty({ itemName: 'Reply by voice', itemID: MENU.voice }),
       new MenuItemProperty({ itemName: 'Dismiss', itemID: MENU.dismiss }),
       new MenuItemProperty({ itemName: 'Mark read', itemID: MENU.markRead }),
-      new MenuItemProperty({ itemName: 'Reply: On it', itemID: MENU.quickOnIt }),
-      new MenuItemProperty({ itemName: 'Reply: Thanks', itemID: MENU.quickThanks }),
+      new MenuItemProperty({ itemName: 'Reply by voice', itemID: MENU.voice }),
       new MenuItemProperty({ itemName: 'Refresh', itemID: MENU.refresh }),
       new MenuItemProperty({ itemName: 'Back to list', itemID: MENU.back }),
       new MenuItemProperty({ itemName: 'My day', itemID: MENU.myDay }),
@@ -252,8 +252,9 @@ function listPage(): CreateStartUpPageContainer {
 }
 
 function detailPage(msg: SlackMessage): CreateStartUpPageContainer {
+  const note = detailNote ? `${detailNote}\n\n` : ''
   const body = truncate(
-    `${kindLabel(msg.kind)} · ${msg.author} · ${msg.channel} · ${msg.time}\n\n${msg.text}\n\n` +
+    `${note}${kindLabel(msg.kind)} · ${msg.author} · ${msg.channel} · ${msg.time}\n\n${msg.text}\n\n` +
       'Press: mark read · Double-press: back · Menu: voice reply / dismiss',
     MAX_TEXT_CHARS,
   )
@@ -670,6 +671,7 @@ async function openMessage(index: number): Promise<void> {
   if (!msg) return
   current = msg
   view = 'detail'
+  detailNote = ''
   showSelectedOnPhone()
   await renderGlasses()
 }
@@ -735,13 +737,22 @@ function normalizePcm(raw: unknown): Uint8Array | null {
   return null
 }
 
+// Tell the user about a voice problem on the phone and on the glasses.
+// Replies are voice only, so a failed start must not leave a silent screen.
+async function noteOnDetail(text: string): Promise<void> {
+  setStatus(text)
+  detailNote = text
+  if (view === 'detail') await renderGlasses()
+}
+
 async function startVoiceReply(): Promise<void> {
   if (!current) { setStatus('Voice reply: open a message first'); return }
-  if (!bridge) { setStatus('Voice reply: no Even bridge'); return }
+  if (!bridge) { await noteOnDetail('Voice reply: no Even bridge'); return }
   if (!hasReplyKey()) {
-    setStatus('Voice reply: enter reply key on phone first')
+    await noteOnDetail('Voice reply: enter reply key on phone first')
     return
   }
+  detailNote = ''
   pcmChunks = []
   pcmBytes = 0
   transcript = ''
@@ -750,8 +761,7 @@ async function startVoiceReply(): Promise<void> {
   const ok = await bridge.audioControl(true, AudioInputSource.Glasses).catch(() => false)
   if (!ok) {
     view = 'detail'
-    setStatus('Voice reply: could not open glasses mic (permission?)')
-    await renderGlasses()
+    await noteOnDetail('Voice reply: could not open glasses mic (permission?)')
     return
   }
   setStatus('Recording voice reply… press to stop')
@@ -765,6 +775,7 @@ async function cancelVoiceReply(note: string): Promise<void> {
   transcript = ''
   view = current ? 'detail' : 'list'
   setStatus(note)
+  detailNote = view === 'detail' ? note : ''
   await renderGlasses()
 }
 
@@ -862,12 +873,6 @@ function onGlassesEvent(event: {
         break
       case MENU.markRead:
         void actOnCurrent('Mark read', markRead)
-        break
-      case MENU.quickOnIt:
-        void actOnCurrent('Reply', (m) => replyTo(m, 'On it'))
-        break
-      case MENU.quickThanks:
-        void actOnCurrent('Reply', (m) => replyTo(m, 'Thanks!'))
         break
       case MENU.refresh:
         void refresh('menu')

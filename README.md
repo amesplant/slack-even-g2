@@ -13,6 +13,8 @@ Fixes from that test are in code, not yet pushed/retested — see below.**
 
 ## What it does
 
+- **Voice-only replies** (v0.3.1): the message menu no longer has the
+  scripted replies "On it" and "Thanks!". You reply with Reply by voice.
 - **My day** (v0.3.0): the app opens on a dashboard of weekly hours per
   project. See the My day section below.
 - **Glasses list page**: header (counts by kind) + native list of
@@ -20,8 +22,9 @@ Fixes from that test are in code, not yet pushed/retested — see below.**
   focus, press to open, double-press for the system exit dialog.
 - **Detail page**: full message in a scrolling text container.
   Press = mark read + back; double-press = back; contextual menu
-  (tap, then long-press) = Dismiss, Mark read, quick replies
-  ("On it" / "Thanks!"), Refresh, Back.
+  (tap, then long-press) = Dismiss, Mark read, Reply by voice, Refresh,
+  Back to list, My day. Replies use voice only. The app has no
+  scripted quick replies.
 - **Phone page** (`index.html` in the Even app WebView): reply-key
   entry, refresh, and typed reply to the message open on the glasses.
 - Polls the inbox every 60s; retries after 15s on failure (Render
@@ -40,8 +43,8 @@ Fixes from that test are in code, not yet pushed/retested — see below.**
   transcript shows on the glasses — press sends it as a reply,
   double-press cancels; nothing sends unconfirmed. Until the server
   endpoint is deployed and `STT_API_KEY` is set in Render, the app
-  degrades gracefully with "Voice not configured yet" on the phone
-  status line. Note the server deploy is bundled with the staged
+  shows "Voice not configured yet" on the phone status line and at the
+  top of the message on the glasses. Note the server deploy is bundled with the staged
   v22 inbox lock (same `server.js`), so both go live together when
   Ames approves that push.
 - **2026-12-21 hardware fixes**: (1) single press in detail did
