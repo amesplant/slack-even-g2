@@ -15,6 +15,9 @@ Fixes from that test are in code, not yet pushed/retested — see below.**
 
 - **Voice-only replies** (v0.3.1): the message menu no longer has the
   scripted replies "On it" and "Thanks!". You reply with Reply by voice.
+- **Teamwork requests** (v0.4.0): a list of Teamwork comments that wait
+  for your answer, with a detail page. See the Teamwork requests section
+  below.
 - **My day** (v0.3.0): the app opens on a dashboard of weekly hours per
   project. See the My day section below.
 - **Glasses list page**: header (counts by kind) + native list of
@@ -90,15 +93,24 @@ when that day has logged hours above 0. A leave day shows `leave`.
 
 **The flyout menu.** The items are `Refresh hours now`, `Today's plan`,
 `Needs reply (N)`, `Project detail`, `Inbox · Slack`,
-`Requests · Teamwork (soon)`, `Email (soon)`, and `Close menu`.
+`Requests · Teamwork (N)`, `Email (soon)`, and `Close menu`.
 `Needs reply (N)` appears only when N is above 0, so the menu has 7 or 8
-items. The firmware allows 10, and each name may use 32 bytes. The two
-`(soon)` items show `Coming soon` for three seconds and do nothing else.
+items. The firmware allows 10, and each name may use 32 bytes.
+`Requests · Teamwork` shows its count once the first load has answered.
+`Email (soon)` shows `Coming soon` for three seconds and does nothing
+else. `Refresh hours now` also reloads the Teamwork requests.
 The inbox menu has a new `My day` item that returns here.
 
 **Meetings that need a reply.** When N is above 0, the top line adds
-`· N to reply`, for example `MON 21 DEC · 2 to reply`. The count shows
-without opening the menu. `Needs reply (N)` opens a text page with one
+`· N meetings`, for example `MON 21 DEC · 2 meetings`. The count shows
+without opening the menu. Version 0.4.0 changed the words `N to reply`
+to `N meetings`. The meaning is the same: meetings with no answer.
+When Teamwork requests also wait, the top line adds `· 3 Teamwork`.
+Both parts together are too wide for the 288 px left container. So the
+line changes to the short forms `MON 21 DEC · 2 mtg · 3 TW`. The line
+is limited to 26 characters (`HEADER_LEFT_MAX_CHARS` in `src/day.ts`).
+If it is still too long, the spaces around the dots go. The limit is an
+estimate. Check it on the glasses. `Needs reply (N)` opens a text page with one
 line per meeting, such as `Tue 22 13:00 CZI kickoff`, and the note
 `Reply in Google Calendar`. `Today's plan` marks an unanswered invite
 with `?` and a maybe with `~`. On a working day it also shows a bar
@@ -107,7 +119,9 @@ hours are the hours logged today plus the hours left. A day off or a
 missing value shows no bar. The app never sends a reply to Google.
 
 **When the app fetches hours.** The app asks the server for hours at
-launch, on `Refresh hours now`, and on a press in a detail page. It does
+launch, on `Refresh hours now`, and on a press in a detail page. Launch
+and `Refresh hours now` also load the Teamwork requests, in parallel. If
+one call fails, the other still finishes. It does
 not poll. The inbox keeps its own 60 second poll, and the two do not
 share a loop. The last answer is cached under `dayCache` in bridge
 storage, so the dashboard draws at once and updates when fresh data
@@ -133,7 +147,8 @@ the reply notice. A missing field counts as zero or empty.
 
 **Try it without the server.** Mock mode returns the sample week in
 `src/dayMock.ts`. It has six rows, and the dashboard hides one of them, a leave day on 25 December, five
-events, and two meetings that need a reply. Use either switch:
+events, and two meetings that need a reply. It also returns three
+Teamwork requests from `src/requestsMock.ts`. Use either switch:
 
 ```bash
 VITE_DAY_MOCK=1 npm run dev                       # env switch
@@ -149,10 +164,11 @@ saves what the glasses show. The `?mock=day` switch works in every build, includ
 Do not set `VITE_DAY_MOCK` when you build a package.
 
 **Tests.** Run `npm test`. It checks the pure helpers in `src/day.ts`
-with Node's built-in test runner, so it adds no dependency. It needs
-Node 22.18 or newer. The checks cover byte limits with multi-byte
-characters, rounding, missing hours, leave days, the plan and reply
-pages, and the menu name limit.
+and `src/requests.ts` with Node's built-in test runner, so it adds no
+dependency. It needs Node 22.18 or newer. The checks cover byte limits
+with multi-byte characters, rounding, missing hours, leave days, the
+plan and reply pages, the menu name limit, the request lines and
+detail page, and the header text.
 
 **Progress bar style.** The bar is `■■■□□□□□`. Filled cells use `■`,
 empty cells use `□`, and the bar is 8 cells wide. The dashboard rows and
@@ -168,6 +184,55 @@ holds `'block'`, `'parallelogram'`, `'tall'`, `'block-shade'`,
 `'dark-shade'`, and `'block-outline'`. Set `BAR_STYLE` to `'ascii'` if a
 font lacks the glyphs. That style draws `[###.......]` with 10 cells and
 works in any font.
+
+## Teamwork requests
+
+The app shows the Teamwork comments that wait for your answer. A
+request is a comment from the last 7 days that mentions you and has no
+later reply from you. A comment that only copies you (a cc mention) is
+hidden. The server applies this rule. The app shows what the server
+sends. The first version only shows requests. It cannot reply to them
+or mark them done. It covers Teamwork project comments. It does not
+cover Teamwork Chat or Teamwork Desk.
+
+**What you see.** The list opens from `Requests · Teamwork (N)` in the
+flyout menu. The title line reads `TEAMWORK · 3 to answer`. The number
+is the total that the server counts. When the server counts more than
+the 15 it sends, the title reads `TEAMWORK · 22 to answer (showing 15)`.
+Each item reads `Project: Title · Name · 5d`. The age is `today`,
+`1d`, `2d`, and so on. The line never passes 63 bytes. A long title
+shrinks first, then the project name. The oldest request is first. With
+no requests, the list reads `Nothing waiting on you.`
+
+**The detail page.** Press on an item opens its page. The page shows the
+project, the sender, and the date, then the task title, then the comment
+wrapped at about 40 characters. A long comment is cut with `…`. The last
+line is `Double-press: back`. The page also shows the update time and
+`Press: refresh`.
+
+**Gestures.**
+
+1. Swipe moves the highlight in the list.
+2. Press opens the highlighted request.
+3. On the detail page, press reloads the list.
+4. Double-press on the detail page goes back to the list.
+5. Double-press on the list goes back to the dashboard.
+
+**Loading.** The app loads the requests at launch and on
+`Refresh hours now`, together with the hours. It does not poll. The last
+good answer is cached under `requestsCache`, so the list draws at once.
+The footer of the list shows `Updating…`, `Updated 6:47a`, `Offline`, or
+`Not set up`, the same words as the dashboard. A server answer of 401,
+404, or 503 counts as not set up. With no cache and no answer, the page
+reads `No data yet. Press to retry.`
+
+**Server contract.** `GET /api/teamwork/requests` with the header
+`X-Reply-Key`. A 200 answer has `ok`, `fetchedAt`, `windowDays`, `count`,
+`items`, and `warnings`. Each item has `id`, `taskId`, `project`, `task`,
+`from`, `at`, `ageDays`, `text` (plain text, 700 characters at most), and
+`url`. The items are sorted oldest first, 15 at most. The types live in
+`src/requests.ts`. The app cuts any text over 700 characters. The `url`
+field is not shown yet.
 
 **Not verified on hardware.** How many list rows are visible at once, and
 how the list scrolls with 8 or more rows. Whether the list reports the highlighted row before a press,

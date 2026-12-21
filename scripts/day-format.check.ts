@@ -319,8 +319,8 @@ test('headerLeft shows weekday, day, and month in capitals', () => {
   assert.equal(headerLeft({ ...MOCK_DAY, needsReply: [], needsReplyCount: 0 }), 'MON 21 DEC')
 })
 
-test('headerLeft adds the reply count only when it is above 0', () => {
-  assert.equal(headerLeft(MOCK_DAY), 'MON 21 DEC · 2 to reply')
+test('headerLeft adds the meeting count only when it is above 0', () => {
+  assert.equal(headerLeft(MOCK_DAY), 'MON 21 DEC · 2 meetings')
   assert.equal(headerLeft({ ...MOCK_DAY, needsReplyCount: 0, needsReply: [] }), 'MON 21 DEC')
 })
 
@@ -620,7 +620,7 @@ test('rowLine stays within 63 bytes for every bar style on the worst-case row', 
 })
 
 test('the flyout item "Needs reply (10)" fits the 32-byte menu limit', () => {
-  for (const name of ['Needs reply (10)', 'Requests · Teamwork (soon)', 'Refresh hours now', 'Inbox · Slack']) {
+  for (const name of ['Needs reply (10)', 'Requests · Teamwork (15)', 'Refresh hours now', 'Inbox · Slack']) {
     assert.ok(byteLength(name) <= 32, name)
   }
 })

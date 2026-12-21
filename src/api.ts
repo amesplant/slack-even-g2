@@ -13,6 +13,7 @@
 //   live POST handlers allow only Content-Type.
 
 import type { DayResponse } from './day'
+import type { RequestsResponse } from './requests'
 
 export const BACKEND = 'https://slack-glasses-server.onrender.com'
 
@@ -204,4 +205,45 @@ export async function transcribe(wavBase64: string): Promise<string> {
   const text = (data.text || '').trim()
   if (!text) throw new Error('Voice: nothing heard — try again closer to the mic')
   return text
+}
+
+// Teamwork requests: comments that wait for your answer. Same key, same
+// timeout, and same two error kinds as the hours call. The 404 and 503
+// answers mean the server route is not set up yet.
+export class RequestsError extends DayError {}
+
+export async function fetchTeamworkRequests(): Promise<RequestsResponse> {
+  if (mockDayRequested()) {
+    const { MOCK_REQUESTS } = await import('./requestsMock')
+    return structuredClone(MOCK_REQUESTS)
+  }
+  if (!replyKey) throw new RequestsError('notConfigured', 'Not set up: enter reply key on phone')
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), DAY_TIMEOUT_MS)
+  let res: Response
+  try {
+    res = await fetch(`${BACKEND}/api/teamwork/requests`, {
+      headers: { accept: 'application/json', 'x-reply-key': replyKey },
+      signal: controller.signal,
+    })
+  } catch {
+    throw new RequestsError('offline', 'Requests: server unreachable or too slow')
+  } finally {
+    clearTimeout(timer)
+  }
+  if (res.status === 401 || res.status === 503 || res.status === 404) {
+    throw new RequestsError('notConfigured', `Not set up: server answered ${res.status}`)
+  }
+  if (!res.ok) throw new RequestsError('offline', `Requests: HTTP ${res.status}`)
+  let body: unknown
+  try {
+    body = await res.json()
+  } catch {
+    throw new RequestsError('offline', 'Requests: unreadable response')
+  }
+  const failure = body as { ok?: unknown; error?: unknown } | null
+  if (failure && failure.ok === false) {
+    throw new RequestsError('offline', `Requests: ${typeof failure.error === 'string' ? failure.error : 'server error'}`)
+  }
+  return body as RequestsResponse
 }
