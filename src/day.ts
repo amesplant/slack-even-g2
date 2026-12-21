@@ -79,14 +79,21 @@ export interface DayResponse {
 export const MAX_ITEM_BYTES = 63
 
 // Progress bar look. Change this one value to switch styles.
-//   'ascii': [###.......]  safe in any font
-//   'block': ███░░░░░░░    needs ░ and █ in the glasses font
-// The glasses firmware drops glyphs that its font lacks, and the docs do
-// not say whether ░ and █ exist. So the default stays ASCII until
-// someone checks on hardware.
+//   'block': ███░░░░░  filled and empty cells, 8 cells wide
+//   'ascii': [###.......]  safe in any font, 10 cells wide
+// The default is 'block'. The glasses firmware drops any glyph that its
+// font lacks, and the docs do not say whether █ and ░ exist. If the
+// glasses show gaps or blanks in the bar, set BAR_STYLE to 'ascii'.
 export type BarStyle = 'ascii' | 'block'
-export const BAR_STYLE: BarStyle = 'ascii'
-export const BAR_CELLS = 10
+export const BAR_STYLE: BarStyle = 'block'
+
+// Cells in the bar, by style. Each block glyph is 3 bytes, so 8 cells
+// take 24 bytes. That leaves room for the label inside the 63 bytes.
+const BAR_CELLS: Record<BarStyle, number> = { ascii: 10, block: 8 }
+
+export function barCells(style: BarStyle): number {
+  return BAR_CELLS[style]
+}
 
 // Checks that a server or cache value has the shape the helpers need.
 // Missing lists become empty lists. Returns null for anything else.
@@ -153,7 +160,7 @@ export function progressBar(
   logged: number | null,
   target: number | null,
   style: BarStyle = BAR_STYLE,
-  cells: number = BAR_CELLS,
+  cells: number = barCells(style),
 ): string {
   const ratio =
     logged !== null && target !== null && target > 0 ? Math.min(Math.max(logged / target, 0), 1) : 0
@@ -190,19 +197,23 @@ export function visibleRows(data: Pick<DayResponse, 'rows'>): DayRow[] {
   return data.rows.filter(isRowVisible)
 }
 
-// One list item, for example "BAMPFA 0.0/16.0 [..........] 16.0 left".
-// The label shrinks first. The whole line never passes maxBytes.
+// The shortest label rowLine keeps, in bytes. Eight bytes are five
+// ASCII letters and the "…" mark, so the label shows six characters.
+const MIN_LABEL_BYTES = 8
+
+// One list item, for example "BAMPFA 0.0/16.0 ░░░░░░░░ 16.0 left".
+// The line never passes maxBytes. When the line is too long, the label
+// shrinks first, down to MIN_LABEL_BYTES. If the label would shrink
+// further, rowLine drops the "left" or "over" text and gives that room
+// to the label. If the label still does not fit, rowLine cuts the whole line.
 export function rowLine(
   row: DayRow,
   style: BarStyle = BAR_STYLE,
   maxBytes: number = MAX_ITEM_BYTES,
 ): string {
-  const tailParts = [
-    `${fmtHours(row.logged)}/${fmtHours(row.target)}`,
-    progressBar(row.logged, row.target, style),
-  ]
+  const core = [`${fmtHours(row.logged)}/${fmtHours(row.target)}`, progressBar(row.logged, row.target, style)]
   const left = hoursLeftText(row)
-  if (left) tailParts.push(left)
+  const tailParts = left ? [...core, left] : core
   const label = row.label.replace(/\s+/g, ' ').trim()
   const plain = `${label} ${tailParts.join(' ')}`
   // The word "planned" goes on only when the whole line still fits.
@@ -211,10 +222,12 @@ export function rowLine(
   if (byteLength(plain) <= maxBytes) return plain
   const tail = ' ' + tailParts.join(' ')
   const labelBudget = maxBytes - byteLength(tail)
-  // Keep at least a few characters of the label. If even that does
-  // not fit, cut the whole line.
-  if (labelBudget >= 4) return fitBytes(label, labelBudget) + tail
-  return fitBytes(plain, maxBytes)
+  if (labelBudget >= MIN_LABEL_BYTES) return fitBytes(label, labelBudget) + tail
+  // Drop the "left" or "over" text.
+  const shortTail = ' ' + core.join(' ')
+  const shortBudget = maxBytes - byteLength(shortTail)
+  if (shortBudget >= MIN_LABEL_BYTES) return fitBytes(label, shortBudget) + shortTail
+  return fitBytes(`${label}${shortTail}`, maxBytes)
 }
 
 // Reads YYYY-MM-DD as a calendar date. The day of the week does not
@@ -385,8 +398,23 @@ export function rsvpMark(rsvp: Rsvp | undefined): string {
   return rsvp === 'needsAction' ? '?' : rsvp === 'tentative' ? '~' : ''
 }
 
-// The text page for today. Lines stop at maxChars, and a last line
-// tells how many events did not fit.
+// The bar line for the plan page, for example "Today 1.3/9.0 █░░░░░░░".
+// The server sends no field for the hours planned today. So the planned
+// hours are loggedHours plus hoursLeft. The line is null when either
+// value is missing or the planned hours are 0 or less.
+export function todayBarLine(
+  day: Pick<DayResponse['day'], 'working' | 'loggedHours' | 'hoursLeft'>,
+  style: BarStyle = BAR_STYLE,
+): string | null {
+  if (!day.working || day.loggedHours === null || day.hoursLeft === null) return null
+  const planned = day.loggedHours + day.hoursLeft
+  if (!Number.isFinite(planned) || planned <= 0) return null
+  return `Today ${fmtHours(day.loggedHours)}/${fmtHours(planned)} ${progressBar(day.loggedHours, planned, style)}`
+}
+
+// The text page for today. The first line is the hours left, and the
+// bar line follows it on a working day. Lines stop at maxChars, and a
+// last line tells how many events did not fit.
 export function planLines(
   data: Pick<DayResponse, 'day' | 'timeZone'>,
   maxChars = 900,
@@ -394,6 +422,8 @@ export function planLines(
   const { day, timeZone } = data
   const lines: string[] = []
   lines.push(day.working ? `Hours left today: ${fmtHours(day.hoursLeft)}h` : 'Today off')
+  const bar = todayBarLine(day)
+  if (bar) lines.push(bar)
   lines.push('')
   const events = day.events
     .filter((e) => !e.date || !day.date || e.date.slice(0, 10) === day.date.slice(0, 10))

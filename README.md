@@ -68,7 +68,7 @@ menu choice away.
 **The dashboard.** The top line shows the date on the left, for example
 `MON 21 DEC`, and `Week 1.3 / 31.9h` on the right. A native list shows
 one row per project. Each row has the name, hours logged and planned,
-a 10-cell bar, and the hours left. Overhead and investment rows use the
+an 8-cell block bar, and the hours left. Overhead and investment rows use the
 same format. A planned row adds the word `planned` when the line has
 room. A project with no hours yet shows `--`. A row with no target and no
 logged hours is hidden. A row with logged hours above 0 stays. The bottom line shows
@@ -98,7 +98,10 @@ The inbox menu has a new `My day` item that returns here.
 without opening the menu. `Needs reply (N)` opens a text page with one
 line per meeting, such as `Tue 22 13:00 CZI kickoff`, and the note
 `Reply in Google Calendar`. `Today's plan` marks an unanswered invite
-with `?` and a maybe with `~`. The app never sends a reply to Google.
+with `?` and a maybe with `~`. On a working day it also shows a bar
+under the hours left, for example `Today 1.3/9.0 █░░░░░░░`. The planned
+hours are the hours logged today plus the hours left. A day off or a
+missing value shows no bar. The app never sends a reply to Google.
 
 **When the app fetches hours.** The app asks the server for hours at
 launch, on `Refresh hours now`, and on a press in a detail page. It does
@@ -149,11 +152,17 @@ characters, rounding, missing hours, leave days, the plan and reply
 pages, and the menu name limit.
 
 **Progress bar style.** `BAR_STYLE` in `src/day.ts` picks the bar. The
-default is ASCII: `[###.......]`. The simulator draws `█` but drops `░`,
-so the block style loses its empty cells there. Change the constant to
-`'block'` only after you see both glyphs on the glasses.
+default is `'block'`: filled cells `█` and empty cells `░`, 8 cells
+wide, for example `██░░░░░░`. Each glyph takes 3 bytes, and a list item may
+hold 63 bytes. So the bar has 8 cells, not 10. When a row is too long,
+the label shrinks first, but never below 6 characters. After that, the
+row drops the `left` or `over` text. If the glasses show gaps in the bar,
+set `BAR_STYLE` to `'ascii'`. That style draws `[###.......]` with 10
+cells and works in any font. The simulator draws `█` but drops `░`, so
+the empty cells are blank there.
 
-**Not verified on hardware.** Whether the font has `░` and `█`. How
+**Not verified on hardware.** Whether the font has `░` and `█`. The
+block bar is now the default, so this is the first thing to check. How
 many list rows are visible at once, and how the list scrolls with 8 or
 more rows. Whether the list reports the highlighted row before a press,
 which `Project detail` in the menu needs. Whether the 8-item flyout
