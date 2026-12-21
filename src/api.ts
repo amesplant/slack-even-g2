@@ -91,3 +91,61 @@ export function markRead(msg: SlackMessage): Promise<void> {
 export function dismiss(msg: SlackMessage): Promise<void> {
   return post('/api/slack/dismiss', { ids: [msg.id] })
 }
+
+// Voice reply: the G2 mic gives raw 16 kHz s16le mono PCM; wrap it
+// as WAV and send base64 JSON to the companion server, which forwards
+// to a speech-to-text provider (key lives in Render env, never here).
+// Until that endpoint is deployed/configured the server 404s/503s and
+// we surface a plain "not configured yet" instead of a raw error.
+export function pcmToWavBase64(chunks: Uint8Array[], sampleRate = 16000): string {
+  const pcmLength = chunks.reduce((n, c) => n + c.length, 0)
+  const wav = new Uint8Array(44 + pcmLength)
+  const view = new DataView(wav.buffer)
+  const writeStr = (off: number, s: string) => {
+    for (let i = 0; i < s.length; i++) wav[off + i] = s.charCodeAt(i)
+  }
+  writeStr(0, 'RIFF')
+  view.setUint32(4, 36 + pcmLength, true)
+  writeStr(8, 'WAVEfmt ')
+  view.setUint32(16, 16, true) // fmt chunk size
+  view.setUint16(20, 1, true) // PCM
+  view.setUint16(22, 1, true) // mono
+  view.setUint32(24, sampleRate, true)
+  view.setUint32(28, sampleRate * 2, true) // byte rate
+  view.setUint16(32, 2, true) // block align
+  view.setUint16(34, 16, true) // bits per sample
+  writeStr(36, 'data')
+  view.setUint32(40, pcmLength, true)
+  let off = 44
+  for (const chunk of chunks) {
+    wav.set(chunk, off)
+    off += chunk.length
+  }
+  let binary = ''
+  for (let i = 0; i < wav.length; i += 0x8000) {
+    binary += String.fromCharCode(...wav.subarray(i, i + 0x8000))
+  }
+  return btoa(binary)
+}
+
+export async function transcribe(wavBase64: string): Promise<string> {
+  let res: Response
+  try {
+    res = await fetch(`${BACKEND}/api/transcribe`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ key: replyKey, audio: wavBase64, format: 'wav', sampleRate: 16000 }),
+    })
+  } catch {
+    throw new Error('voice: server unreachable (waking up?) — try again')
+  }
+  const data = (await res.json().catch(() => ({}))) as { ok?: boolean; text?: string; error?: string }
+  if (res.status === 404 || res.status === 503) {
+    throw new Error('Voice not configured yet — server transcription endpoint pending')
+  }
+  if (res.status === 401) throw new Error('Voice: bad reply key — re-enter it on the phone page')
+  if (!res.ok || data.ok === false) throw new Error(data.error || `transcribe HTTP ${res.status}`)
+  const text = (data.text || '').trim()
+  if (!text) throw new Error('Voice: nothing heard — try again closer to the mic')
+  return text
+}

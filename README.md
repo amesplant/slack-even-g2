@@ -30,13 +30,18 @@ Fixes from that test are in code, not yet pushed/retested — see below.**
   against the live server's preflight responses 2026-12-20 — without
   this, first sideload would have failed to load the inbox and to
   reply/dismiss.
-- **Voice reply is not wired up**: the SDK exposes raw mic PCM
-  (16 kHz s16le) only — no speech-recognition API; Even's official
-  `asr` template is capture scaffolding with a stub transcriber, so
-  every voice app brings its own STT backend (Deepgram/Whisper/etc.
-  via a server endpoint). Replies are typed on the phone or canned
-  quick replies until Ames picks an STT route (key + per-minute cost
-  live server-side, e.g. on the Render companion server).
+- **Voice reply** (built 2026-12-21, v0.2.0): menu "Reply by
+  voice" records glasses-mic PCM (`g2-microphone` permission,
+  `audioControl`/`audioEvent`, 16 kHz s16le, 30s cap), wraps it as
+  WAV, and POSTs base64 to the companion server's `/api/transcribe`
+  (reply-key gated; STT provider key in Render env only). The
+  transcript shows on the glasses — press sends it as a reply,
+  double-press cancels; nothing sends unconfirmed. Until the server
+  endpoint is deployed and `STT_API_KEY` is set in Render, the app
+  degrades gracefully with "Voice not configured yet" on the phone
+  status line. Note the server deploy is bundled with the staged
+  v22 inbox lock (same `server.js`), so both go live together when
+  Ames approves that push.
 - **2026-12-21 hardware fixes**: (1) single press in detail did
   nothing — press on a text container arrives as `textEvent`, not
   `sysEvent` (double/long-press are sysEvents, which is why they

@@ -12,11 +12,14 @@
 //     Handling only sysEvent made ring/temple single-press a no-op
 //     on hardware (2026-12-21) while double-press/menu worked.
 //     menu (tap then long-press) = Dismiss / quick replies / Refresh
-// Voice reply is not wired up: the SDK exposes raw mic PCM only, no
-// speech-recognition API, so replies are typed on the phone or sent
-// as canned quick replies from the glasses menu.
+// Voice reply: menu "Reply by voice" records raw mic PCM (16 kHz
+// s16le, g2-microphone permission), wraps it as WAV, and POSTs it to
+// the companion server's /api/transcribe (STT key in Render env).
+// Transcript is shown on the glasses; press sends, double-press
+// cancels — replies post as Ames, so nothing sends unconfirmed.
 
 import {
+  AudioInputSource,
   CreateStartUpPageContainer,
   ListContainerProperty,
   ListItemContainerProperty,
@@ -34,8 +37,10 @@ import {
   fetchInbox,
   hasReplyKey,
   markRead,
+  pcmToWavBase64,
   replyTo,
   setReplyKey,
+  transcribe,
   type SlackMessage,
 } from './api'
 
@@ -45,7 +50,7 @@ const MAX_LIST_ITEMS = 20 // firmware list limit
 const MAX_ITEM_BYTES = 63 // firmware list item limit (bytes, per simulator changelog)
 const MAX_TEXT_CHARS = 950 // create/rebuild text content limit is 1000
 
-type View = 'list' | 'detail'
+type View = 'list' | 'detail' | 'recording' | 'confirm'
 
 let bridge: EvenAppBridge | null = null
 let messages: SlackMessage[] = []
@@ -59,6 +64,11 @@ let pageCreated = false
 // this, refresh resurrects messages Ames already dealt with.
 let removedIds = new Set<string>()
 let lastPressAt = 0
+let pcmChunks: Uint8Array[] = []
+let pcmBytes = 0
+let recordTimer: ReturnType<typeof setTimeout> | null = null
+let transcript = ''
+const MAX_RECORD_MS = 30000
 
 const $ = (id: string) => document.getElementById(id) as HTMLElement
 const statusEl = () => $('status')
@@ -96,6 +106,7 @@ function headerText(): string {
 }
 
 const MENU = {
+  voice: 7,
   dismiss: 1,
   markRead: 2,
   quickOnIt: 3,
@@ -107,6 +118,7 @@ const MENU = {
 function menuObject(): MenuContainerProperty {
   return new MenuContainerProperty({
     menuItems: [
+      new MenuItemProperty({ itemName: 'Reply by voice', itemID: MENU.voice }),
       new MenuItemProperty({ itemName: 'Dismiss', itemID: MENU.dismiss }),
       new MenuItemProperty({ itemName: 'Mark read', itemID: MENU.markRead }),
       new MenuItemProperty({ itemName: 'Reply: On it', itemID: MENU.quickOnIt }),
@@ -146,7 +158,28 @@ function listPage(): CreateStartUpPageContainer {
 function detailPage(msg: SlackMessage): CreateStartUpPageContainer {
   const body = truncate(
     `${kindLabel(msg.kind)} · ${msg.author} · ${msg.channel} · ${msg.time}\n\n${msg.text}\n\n` +
-      'Press: mark read · Double-press: back · Menu: dismiss / quick reply',
+      'Press: mark read · Double-press: back · Menu: voice reply / dismiss',
+    MAX_TEXT_CHARS,
+  )
+  return new CreateStartUpPageContainer({
+    containerTotalNum: 1,
+    textObject: [
+      new TextContainerProperty({
+        xPosition: 0, yPosition: 0, width: 576, height: 288,
+        paddingLength: 6,
+        containerID: 1, containerName: 'detail',
+        content: body, isEventCapture: 1,
+      }),
+    ],
+    menuObject: menuObject(),
+  })
+}
+
+function voicePage(): CreateStartUpPageContainer {
+  const body = truncate(
+    view === 'recording'
+      ? '● Recording… speak now.\n\nPress: stop and transcribe · Double-press: cancel'
+      : `Send this reply?\n\n“${transcript}”\n\nPress: send · Double-press: cancel`,
     MAX_TEXT_CHARS,
   )
   return new CreateStartUpPageContainer({
@@ -165,7 +198,12 @@ function detailPage(msg: SlackMessage): CreateStartUpPageContainer {
 
 async function renderGlasses(): Promise<void> {
   if (!bridge) return
-  const page = view === 'detail' && current ? detailPage(current) : listPage()
+  const page =
+    (view === 'recording' || view === 'confirm') && current
+      ? voicePage()
+      : view === 'detail' && current
+        ? detailPage(current)
+        : listPage()
   if (!pageCreated) {
     const result = await bridge.createStartUpPageContainer(page)
     pageCreated = result === 0
@@ -276,6 +314,85 @@ async function actOnCurrent(action: string, fn: (m: SlackMessage) => Promise<voi
   if (view === 'list') await renderGlasses()
 }
 
+function normalizePcm(raw: unknown): Uint8Array | null {
+  if (raw instanceof Uint8Array) return raw
+  if (Array.isArray(raw)) return Uint8Array.from(raw as number[])
+  if (typeof raw === 'string') {
+    try {
+      const bin = atob(raw)
+      const out = new Uint8Array(bin.length)
+      for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i)
+      return out
+    } catch { return null }
+  }
+  return null
+}
+
+async function startVoiceReply(): Promise<void> {
+  if (!current) { setStatus('Voice reply: open a message first'); return }
+  if (!bridge) { setStatus('Voice reply: no Even bridge'); return }
+  if (!hasReplyKey()) {
+    setStatus('Voice reply: enter reply key on phone first')
+    return
+  }
+  pcmChunks = []
+  pcmBytes = 0
+  transcript = ''
+  view = 'recording'
+  await renderGlasses()
+  const ok = await bridge.audioControl(true, AudioInputSource.Glasses).catch(() => false)
+  if (!ok) {
+    view = 'detail'
+    setStatus('Voice reply: could not open glasses mic (permission?)')
+    await renderGlasses()
+    return
+  }
+  setStatus('Recording voice reply… press to stop')
+  recordTimer = setTimeout(() => void stopVoiceReply(), MAX_RECORD_MS)
+}
+
+async function cancelVoiceReply(note: string): Promise<void> {
+  if (recordTimer) { clearTimeout(recordTimer); recordTimer = null }
+  await bridge?.audioControl(false).catch(() => false)
+  pcmChunks = []
+  transcript = ''
+  view = current ? 'detail' : 'list'
+  setStatus(note)
+  await renderGlasses()
+}
+
+async function stopVoiceReply(): Promise<void> {
+  if (view !== 'recording') return
+  if (recordTimer) { clearTimeout(recordTimer); recordTimer = null }
+  await bridge?.audioControl(false).catch(() => false)
+  // <0.3s of 16 kHz s16le audio is a mis-tap, not speech.
+  if (pcmBytes < 9600) {
+    await cancelVoiceReply('Voice reply: too short — nothing recorded')
+    return
+  }
+  setStatus('Transcribing…')
+  view = 'confirm'
+  transcript = 'Transcribing…'
+  await renderGlasses()
+  try {
+    transcript = await transcribe(pcmToWavBase64(pcmChunks))
+    pcmChunks = []
+    setStatus(`Heard: “${transcript}” — press on glasses to send`)
+    await renderGlasses()
+  } catch (err) {
+    await cancelVoiceReply(err instanceof Error ? err.message : String(err))
+  }
+}
+
+async function sendVoiceReply(): Promise<void> {
+  if (view !== 'confirm' || !transcript || transcript === 'Transcribing…') return
+  const text = transcript
+  transcript = ''
+  view = 'detail'
+  await actOnCurrent('Voice reply', (m) => replyTo(m, text))
+  if (view === 'detail') await renderGlasses()
+}
+
 function pressMarkRead(): void {
   // A press may surface as both textEvent and sysEvent; act once.
   const now = Date.now()
@@ -284,14 +401,41 @@ function pressMarkRead(): void {
   void actOnCurrent('Mark read', markRead)
 }
 
+function pressAction(): void {
+  const now = Date.now()
+  if (now - lastPressAt < 900) return
+  if (view === 'recording') { lastPressAt = now; void stopVoiceReply() }
+  else if (view === 'confirm') { lastPressAt = now; void sendVoiceReply() }
+  else if (view === 'detail') pressMarkRead()
+}
+
+function doublePressAction(): void {
+  if (view === 'recording' || view === 'confirm') {
+    void cancelVoiceReply('Voice reply cancelled')
+  } else if (view === 'detail') {
+    void backToList()
+  }
+}
+
 function onGlassesEvent(event: {
   listEvent?: { eventType?: OsEventTypeList; currentSelectItemIndex?: number }
   textEvent?: { eventType?: OsEventTypeList }
   sysEvent?: { eventType?: OsEventTypeList }
   menuItemClickEvent?: { itemID?: number }
+  audioEvent?: { audioPcm?: unknown }
 }): void {
+  if (event.audioEvent) {
+    if (view === 'recording') {
+      const chunk = normalizePcm(event.audioEvent.audioPcm)
+      if (chunk) { pcmChunks.push(chunk); pcmBytes += chunk.length }
+    }
+    return
+  }
   if (event.menuItemClickEvent) {
     switch (event.menuItemClickEvent.itemID) {
+      case MENU.voice:
+        if (view === 'detail') void startVoiceReply()
+        break
       case MENU.dismiss:
         void actOnCurrent('Dismiss', dismiss)
         break
@@ -318,8 +462,8 @@ function onGlassesEvent(event: {
   // ring/temple single press lands here, not in sysEvent.
   if (event.textEvent) {
     const type = event.textEvent.eventType ?? OsEventTypeList.CLICK_EVENT
-    if (type === OsEventTypeList.CLICK_EVENT && view === 'detail') pressMarkRead()
-    else if (type === OsEventTypeList.DOUBLE_CLICK_EVENT && view === 'detail') void backToList()
+    if (type === OsEventTypeList.CLICK_EVENT) pressAction()
+    else if (type === OsEventTypeList.DOUBLE_CLICK_EVENT) doublePressAction()
     return
   }
 
@@ -335,11 +479,12 @@ function onGlassesEvent(event: {
   if (!sys) return
   const type = sys.eventType ?? OsEventTypeList.CLICK_EVENT
   if (type === OsEventTypeList.DOUBLE_CLICK_EVENT) {
-    if (view === 'detail') void backToList()
-    // Root page: mode 1 = system exit-confirmation dialog (QA requirement).
-    else void bridge?.shutDownPageContainer(1)
-  } else if (type === OsEventTypeList.CLICK_EVENT && view === 'detail') {
-    pressMarkRead()
+    if (view === 'list') {
+      // Root page: mode 1 = system exit-confirmation dialog (QA requirement).
+      void bridge?.shutDownPageContainer(1)
+    } else doublePressAction()
+  } else if (type === OsEventTypeList.CLICK_EVENT) {
+    pressAction()
   }
 }
 
