@@ -53,3 +53,9 @@ export const MOCK_REQUESTS: RequestsResponse = {
   ],
   warnings: [],
 }
+
+// The text that the mock mode uses in place of a spoken reply. The
+// simulator has no spoken audio, so the reply flow uses this text. It has
+// two sentences.
+export const MOCK_VOICE_TRANSCRIPT =
+  "Let's stack the columns on phones. I will update the task today."

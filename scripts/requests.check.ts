@@ -171,7 +171,7 @@ test('requestDetailLines has the meta line, task line, blank line, text, and hin
   assert.equal(lines[1], 'Task: Table scroll on phones')
   assert.equal(lines[2], '')
   assert.equal(lines[3], 'Can you answer?')
-  assert.equal(lines.at(-1), 'Double-press: back')
+  assert.equal(lines.at(-1), 'Tap, hold: menu · Double-press: back')
 })
 
 test('requestDetailLines wraps the comment at about 40 characters', () => {
@@ -197,7 +197,7 @@ test('requestDetailLines stays within 900 characters for 700 characters of text'
 
 test('requestDetailLines cuts a comment that does not fit with "…" and keeps the hint', () => {
   const lines = requestDetailLines(item({ text: 'lorem ipsum dolor sit amet '.repeat(26).slice(0, 700) }), 300)
-  assert.equal(lines.at(-1), 'Double-press: back')
+  assert.equal(lines.at(-1), 'Tap, hold: menu · Double-press: back')
   assert.ok(lines.at(-2)?.endsWith('…'))
   assert.ok(lines.join('\n').length <= 300)
   // A text that fits has no "…".
@@ -207,7 +207,7 @@ test('requestDetailLines cuts a comment that does not fit with "…" and keeps t
 test('requestDetailLines handles an empty text and a bad date', () => {
   const empty = requestDetailLines(item({ text: '' }))
   assert.ok(empty.join('\n').length <= 900)
-  assert.equal(empty.at(-1), 'Double-press: back')
+  assert.equal(empty.at(-1), 'Tap, hold: menu · Double-press: back')
   assert.ok(empty.includes('(no text)'))
   assert.equal(requestDetailLines(item({ at: 'nope', text: '' }))[0], 'Credit Karma · Haley')
   assert.equal(requestDetailLines(item({ text: '   \n  ' })).includes('(no text)'), true)
