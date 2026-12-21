@@ -702,7 +702,7 @@ function backAndClear(): void {
 }
 
 async function persistRemoved(): Promise<void> {
-  const ids = [...removedIds].slice(-200)
+  const ids = [...removedIds].slice(-1000)
   removedIds = new Set(ids)
   try { window.localStorage.setItem(REMOVED_STORAGE, JSON.stringify(ids)) } catch { /* ignore */ }
   await bridge?.setLocalStorage(REMOVED_STORAGE, JSON.stringify(ids)).catch(() => undefined)
