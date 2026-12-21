@@ -198,14 +198,14 @@ function clipLine(text: string, max: number): string {
   return chars.length <= max ? chars.join('') : chars.slice(0, max - 1).join('').trimEnd() + '…'
 }
 
-export const DETAIL_HINT = 'Double-press: back'
+export const DETAIL_HINT = 'Tap, hold: menu · Double-press: back'
 
 // The text page for one request. The lines are:
 //   Project · Name · Dec 16
 //   Task: <task title>
 //   (blank)
 //   the comment, wrapped at about 40 characters
-//   Double-press: back
+//   Tap, hold: menu · Double-press: back
 // The whole page, with a newline between lines, never passes maxChars.
 // A comment that does not fit is cut, and the last character is "…".
 export function requestDetailLines(
@@ -231,4 +231,106 @@ export function requestDetailLines(
     }
   }
   return [...head, ...(body === '' ? [] : body.split('\n')), DETAIL_HINT]
+}
+
+// ---- Reply by voice ----
+
+// The menu of the request detail page, in this order. The firmware
+// allows 63 bytes for one item name.
+export const REQUEST_MENU_NAMES = ['Reply by voice', 'Back to list'] as const
+
+// The server accepts a reply of 1 to 2000 characters.
+export const REPLY_MAX_CHARS = 2000
+// The confirm page never passes this many characters.
+export const CONFIRM_MAX_CHARS = 900
+// The glasses can show only part of a long text. The confirm page cuts a
+// transcript after this many characters. The app still sends the whole text.
+export const CONFIRM_SHOW_CHARS = 600
+export const CONFIRM_HINT = 'Press: post · Double-press: cancel'
+const CONFIRM_TITLE_CHARS = 30
+const CONFIRM_NAME_CHARS = 20
+
+// The first word of the sender name. "Haley Ross" gives "Haley".
+function firstName(from: string): string {
+  const first = flat(from).split(' ')[0] ?? ''
+  return first === '' ? 'the sender' : clipLine(first, CONFIRM_NAME_CHARS)
+}
+
+function moreLabel(n: number): string {
+  return `${n} more ${n === 1 ? 'character' : 'characters'}`
+}
+
+// The text of the confirm page for a Teamwork reply. The lines are:
+//   Reply to Haley on "Table scroll on phones":
+//   (blank)
+//   the transcript
+//   (blank)
+//   Press: post · Double-press: cancel
+// The page never passes maxChars. A transcript over CONFIRM_SHOW_CHARS
+// characters is cut there and ends with "… (N more characters)". N is the
+// number of characters that the page leaves out. The cut changes only the
+// page. The caller sends the whole transcript to the server.
+export function teamworkConfirmText(
+  item: Pick<TeamworkRequest, 'task' | 'from'>,
+  transcript: string,
+  maxChars: number = CONFIRM_MAX_CHARS,
+): string {
+  const head = `Reply to ${firstName(item.from)} on "${clipLine(item.task, CONFIRM_TITLE_CHARS)}":`
+  const chars = Array.from(flat(transcript))
+  const build = (limit: number): string => {
+    const body =
+      chars.length <= limit
+        ? chars.join('')
+        : `${chars.slice(0, limit).join('').trimEnd()}… (${moreLabel(chars.length - limit)})`
+    return `${head}\n\n${body}\n\n${CONFIRM_HINT}`
+  }
+  let limit = CONFIRM_SHOW_CHARS
+  let page = build(limit)
+  // A character outside the basic plane counts twice in a JavaScript
+  // string. The loop makes the cut shorter until the page fits.
+  while (page.length > maxChars && limit > 0) {
+    limit = Math.max(0, limit - Math.max(1, page.length - maxChars))
+    page = build(limit)
+  }
+  return page
+}
+
+// The plain message for a failed reply. The status is the HTTP status of
+// the server answer. Status 0 means that the server did not answer.
+export function replyErrorMessage(status: number): string {
+  switch (status) {
+    case 400:
+      return 'Reply not accepted: empty or over 2000 characters'
+    case 401:
+      return 'Reply key is wrong. Enter it again on the phone'
+    case 403:
+      return 'Not a current request any more'
+    case 409:
+      return 'Already sent'
+    case 429:
+      return 'Too many replies this hour, wait'
+    case 502:
+      return 'Teamwork failed'
+    case 503:
+    case 404:
+      return 'Voice not set up'
+    case 0:
+      return 'Server unreachable or too slow. Check Teamwork before you try again'
+    default:
+      return `Reply failed: server answered ${status}`
+  }
+}
+
+// After these answers the request list is out of date, so the app loads it again.
+export function replyNeedsRefresh(status: number): boolean {
+  return status === 403 || status === 409
+}
+
+// The answer without the request that got a reply. The count goes down by
+// one. It never goes below the number of items that are left. When the id
+// is not in the list, the same object comes back.
+export function removeRequest(data: RequestsResponse, id: string): RequestsResponse {
+  const items = data.items.filter((i) => i.id !== id)
+  if (items.length === data.items.length) return data
+  return { ...data, items, count: Math.max(items.length, data.count - 1) }
 }

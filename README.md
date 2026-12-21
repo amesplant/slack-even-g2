@@ -16,8 +16,8 @@ Fixes from that test are in code, not yet pushed/retested — see below.**
 - **Voice-only replies** (v0.3.1): the message menu no longer has the
   scripted replies "On it" and "Thanks!". You reply with Reply by voice.
 - **Teamwork requests** (v0.4.0): a list of Teamwork comments that wait
-  for your answer, with a detail page. See the Teamwork requests section
-  below.
+  for your answer, with a detail page. Since v0.5.0 you can answer a
+  request by voice. See the Teamwork requests section below.
 - **My day** (v0.3.0): the app opens on a dashboard of weekly hours per
   project. See the My day section below.
 - **Glasses list page**: header (counts by kind) + native list of
@@ -192,9 +192,9 @@ The app shows the Teamwork comments that wait for your answer. A
 request is a comment from the last 7 days that mentions you and has no
 later reply from you. A comment that only copies you (a cc mention) is
 hidden. The server applies this rule. The app shows what the server
-sends. The first version only shows requests. It cannot reply to them
-or mark them done. It covers Teamwork project comments. It does not
-cover Teamwork Chat or Teamwork Desk.
+sends. You can reply to a request by voice (see "Reply to a Teamwork
+request" below). The app cannot mark a request done. It covers Teamwork
+project comments. It does not cover Teamwork Chat or Teamwork Desk.
 
 **What you see.** The list opens from `Requests · Teamwork (N)` in the
 flyout menu. The title line reads `TEAMWORK · 3 to answer`. The number
@@ -208,8 +208,10 @@ no requests, the list reads `Nothing waiting on you.`
 **The detail page.** Press on an item opens its page. The page shows the
 project, the sender, and the date, then the task title, then the comment
 wrapped at about 40 characters. A long comment is cut with `…`. The last
-line is `Double-press: back`. The page also shows the update time and
-`Press: refresh`.
+line is `Tap, hold: menu · Double-press: back`. The page also shows the
+update time and `Press: refresh`. Tap, then long-press, opens a menu with
+two items: `Reply by voice` and `Back to list`. The page never passes 900
+characters.
 
 **Gestures.**
 
@@ -218,6 +220,7 @@ line is `Double-press: back`. The page also shows the update time and
 3. On the detail page, press reloads the list.
 4. Double-press on the detail page goes back to the list.
 5. Double-press on the list goes back to the dashboard.
+6. Tap, then long-press, on the detail page opens the menu.
 
 **Loading.** The app loads the requests at launch and on
 `Refresh hours now`, together with the hours. It does not poll. The last
@@ -239,6 +242,77 @@ field is not shown yet.
 how the list scrolls with 8 or more rows. Whether the list reports the highlighted row before a press,
 which `Project detail` in the menu needs. Whether the 8-item flyout
 shows all items. The simulator showed 5 at a time.
+
+### Reply to a Teamwork request
+
+You can answer a request with your voice. The reply posts as a comment in
+the Teamwork task, under your name. Nothing posts before you confirm it.
+
+**The flow.**
+
+1. Open a request. Tap, then long-press, and choose `Reply by voice`.
+2. Speak. Press to stop. The page reads `Transcribing…`.
+3. Read the confirm page. It has this form:
+
+   ```
+   Reply to Haley on "Table scroll on phones":
+
+   Let's stack the columns on phones. I will update the task today.
+
+   Press: post · Double-press: cancel
+   ```
+
+4. Press to post. Double-press to cancel. A cancel posts nothing and
+   returns to the request.
+
+The recording and the transcription are the same as for a Slack reply.
+The page shows the first name of the sender and at most 30 characters of
+the task title. The page never passes 900 characters. The glasses can
+show only part of a long text. When the transcript is longer than 600
+characters, the page shows the first 600 and then `… (N more characters)`.
+The app still sends the whole text. The server accepts 1 to 2000
+characters, and a recording lasts 30 seconds at most.
+
+**After the reply posts.** The app shows `Posted to Teamwork` in the
+status line and in the footer of the list. It removes the request from the
+list and from the `requestsCache` cache. The count goes down in the list
+title, in the dashboard header, and in the flyout. Then the app goes back
+to the list.
+
+**When the reply fails.** The detail page shows one plain line at the top.
+The request stays in the list. After a 403 or a 409, the app also loads
+the list again, in the background.
+
+| Server answer | Line on the page |
+| --- | --- |
+| no reply key | `Enter reply key on phone first` |
+| 400 | `Reply not accepted: empty or over 2000 characters` |
+| 401 | `Reply key is wrong. Enter it again on the phone` |
+| 403 | `Not a current request any more` |
+| 409 (same reply in 2 minutes) | `Already sent` |
+| 429 (more than 10 an hour) | `Too many replies this hour, wait` |
+| 502 | `Teamwork failed` |
+| 503 or 404 | `Voice not set up` |
+| no answer in 45 seconds | `Server unreachable or too slow. Check Teamwork before you try again` |
+
+**Server contract.** `POST /api/teamwork/reply` with a JSON body
+`{ key, taskId, commentId, text }`. The key goes in the body, like the Slack
+reply. `taskId` and `commentId` are digit strings. They come from the
+`taskId` and `id` of the request. A 200 answer is `{ ok: true, postedAt }`.
+An error answer is `{ ok: false, error }`. The function is
+`postTeamworkReply` in `src/api.ts`. The error text for each status is in
+`replyErrorMessage` in `src/requests.ts`.
+
+**Try it without the server.** Mock mode (`?mock=day` or
+`VITE_DAY_MOCK=1`) never calls the server for a reply. It needs no reply
+key. The simulator has no spoken audio, so the flow uses a fixed
+two-sentence text in place of a recording. The page then shows `Posted
+(mock)`, and the app removes the request from the list. The data comes
+back on the next refresh.
+
+**Not verified on hardware.** The whole reply flow on the glasses, and the
+server route. The checks in `scripts/teamworkReply.check.ts` cover the page
+text, the error lines, and the removal from the list. They run with mocks only.
 
 ## Platform facts (verified 2026-12-20)
 

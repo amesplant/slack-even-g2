@@ -31,7 +31,11 @@
 //   - 'requests': Teamwork comments that wait for your answer, as a native
 //     list. Press opens one. Double-press goes back to the dashboard.
 //   - 'requestDetail': one request as a text page. Press refreshes the
-//     list. Double-press goes back to the list.
+//     list. Double-press goes back to the list. Tap then long-press opens
+//     a menu: Reply by voice, Back to list.
+//   Reply by voice to a request: the same recording and transcription as
+//   the Slack reply. The confirm page shows the text. Press posts it as a
+//   Teamwork comment through the server. Double-press cancels.
 // Hours and requests load together at launch and on Refresh. A press in a
 // detail view reloads only that view's data. The inbox keeps its own 60 second poll. The last answer is
 // cached under 'dayCache', so the dashboard draws before the network
@@ -60,10 +64,13 @@ import {
   fetchTeamworkRequests,
   hasReplyKey,
   markRead,
+  mockDayRequested,
   pcmToWavBase64,
+  postTeamworkReply,
   replyTo,
   RequestsError,
   setReplyKey,
+  TeamworkReplyError,
   transcribe,
   type SlackMessage,
 } from './api'
@@ -85,11 +92,17 @@ import {
 } from './day'
 import {
   normalizeRequests,
+  removeRequest,
+  replyErrorMessage,
+  replyNeedsRefresh,
+  REQUEST_MENU_NAMES,
   requestDetailLines,
   requestListLines,
   requestsMenuName,
   requestsTitle,
+  teamworkConfirmText,
   type RequestsResponse,
+  type TeamworkRequest,
 } from './requests'
 import { filterRecent } from './slackAge'
 
@@ -136,6 +149,12 @@ let pcmChunks: Uint8Array[] = []
 let pcmBytes = 0
 let recordTimer: ReturnType<typeof setTimeout> | null = null
 let transcript = ''
+// Who gets the voice reply. The recording and transcription steps are the
+// same for both. Only the page text and the send step differ.
+type ReplyTarget = { kind: 'slack' } | { kind: 'teamwork'; item: TeamworkRequest }
+let replyTarget: ReplyTarget = { kind: 'slack' }
+// True from the press that posts a Teamwork reply until the server answers.
+let teamworkPosting = false
 // A voice reply problem, shown at the top of the message on the glasses.
 // The phone status line is not visible while the user wears the glasses.
 let detailNote = ''
@@ -218,6 +237,9 @@ const MENU = {
   email: 16,
   closeMenu: 17,
   needsReply: 18,
+  // Menu of the request detail page.
+  requestReply: 19,
+  requestBack: 20,
 }
 
 function menuObject(): MenuContainerProperty {
@@ -254,6 +276,16 @@ function dayMenuObject(): MenuContainerProperty {
     new MenuItemProperty({ itemName: 'Close menu', itemID: MENU.closeMenu }),
   )
   return new MenuContainerProperty({ menuItems: items })
+}
+
+// The menu of the request detail page. The names come from requests.ts.
+function requestMenuObject(): MenuContainerProperty {
+  return new MenuContainerProperty({
+    menuItems: [
+      new MenuItemProperty({ itemName: REQUEST_MENU_NAMES[0], itemID: MENU.requestReply }),
+      new MenuItemProperty({ itemName: REQUEST_MENU_NAMES[1], itemID: MENU.requestBack }),
+    ],
+  })
 }
 
 function listPage(): CreateStartUpPageContainer {
@@ -304,12 +336,13 @@ function detailPage(msg: SlackMessage): CreateStartUpPageContainer {
 }
 
 function voicePage(): CreateStartUpPageContainer {
-  const body = truncate(
+  const target = replyTarget
+  const body =
     view === 'recording'
-      ? '● Recording… speak now.\n\nPress: stop and transcribe · Double-press: cancel'
-      : `Send this reply?\n\n“${transcript}”\n\nPress: send · Double-press: cancel`,
-    MAX_TEXT_CHARS,
-  )
+      ? truncate('● Recording… speak now.\n\nPress: stop and transcribe · Double-press: cancel', MAX_TEXT_CHARS)
+      : target.kind === 'teamwork'
+        ? teamworkConfirmText(target.item, transcript)
+        : truncate(`Send this reply?\n\n“${transcript}”\n\nPress: send · Double-press: cancel`, MAX_TEXT_CHARS)
   return new CreateStartUpPageContainer({
     containerTotalNum: 1,
     textObject: [
@@ -320,7 +353,7 @@ function voicePage(): CreateStartUpPageContainer {
         content: body, isEventCapture: 1,
       }),
     ],
-    menuObject: menuObject(),
+    menuObject: target.kind === 'teamwork' ? requestMenuObject() : menuObject(),
   })
 }
 
@@ -410,7 +443,7 @@ function dayPage(): CreateStartUpPageContainer {
 // Full-screen text page for My day: loading, no data, project detail,
 // today's plan, and meetings to reply to. A press reaches the app as a
 // textEvent, so one handler covers all of them.
-function dayTextPage(body: string): CreateStartUpPageContainer {
+function dayTextPage(body: string, menu: MenuContainerProperty = dayMenuObject()): CreateStartUpPageContainer {
   return new CreateStartUpPageContainer({
     containerTotalNum: 1,
     textObject: [
@@ -421,7 +454,7 @@ function dayTextPage(body: string): CreateStartUpPageContainer {
         content: clip(body, MAX_TEXT_CHARS), isEventCapture: 1,
       }),
     ],
-    menuObject: dayMenuObject(),
+    menuObject: menu,
   })
 }
 
@@ -470,6 +503,12 @@ function requestsFooterRightText(): string {
   return requestsData && requestsData.warnings.length > 0 ? `${base} !` : base
 }
 
+// The footer of the list page. A notice, for example "Posted to Teamwork",
+// replaces the update time for a moment.
+function requestsListFooterText(): string {
+  return dayNotice || requestsFooterRightText()
+}
+
 // Text that decides the layout of the list. If it is unchanged after new
 // data, the page does not need a rebuild.
 function requestsSignature(): string {
@@ -489,7 +528,7 @@ function requestsPage(data: RequestsResponse): CreateStartUpPageContainer {
       new TextContainerProperty({
         xPosition: 0, yPosition: 252, width: 576, height: 36,
         containerID: 3, containerName: 'reqFtr',
-        content: requestsFooterRightText(), isEventCapture: 0,
+        content: requestsListFooterText(), isEventCapture: 0,
       }),
     ],
     listObject: [
@@ -519,17 +558,24 @@ function requestsPageFooter(): string[] {
   return lines
 }
 
+// The whole request detail page stays within this many characters.
+const REQUEST_PAGE_MAX_CHARS = 900
+
 function requestDetailPage(): CreateStartUpPageContainer {
   const item = requestsData?.items.find((i) => i.id === requestDetailId)
   if (!requestsData || !item) return requestsEmptyPage()
   const footer = requestsPageFooter()
-  // The comment gets what the footer leaves of the text limit.
-  const room = MAX_TEXT_CHARS - footer.join('\n').length - 1
-  return dayTextPage([...requestDetailLines(item, room, dayData?.timeZone), ...footer].join('\n'))
+  const note = detailNote ? `${detailNote}\n\n` : ''
+  // The comment gets what the note and the footer leave of the page limit.
+  const room = REQUEST_PAGE_MAX_CHARS - note.length - footer.join('\n').length - 1
+  return dayTextPage(
+    note + [...requestDetailLines(item, room, dayData?.timeZone), ...footer].join('\n'),
+    requestMenuObject(),
+  )
 }
 
 function currentPage(): CreateStartUpPageContainer {
-  if ((view === 'recording' || view === 'confirm') && current) return voicePage()
+  if ((view === 'recording' || view === 'confirm') && (current || replyTarget.kind === 'teamwork')) return voicePage()
   if (view === 'detail' && current) return detailPage(current)
   if (view === 'day') return dayData ? dayPage() : dayEmptyPage()
   if (view === 'dayDetail') return dayDetailPage()
@@ -664,7 +710,7 @@ async function updateRequestsTexts(): Promise<boolean> {
   try {
     const done = await Promise.all([
       upgrade(1, 'reqHdr', requestsTitle(requestsData)),
-      upgrade(3, 'reqFtr', requestsFooterRightText()),
+      upgrade(3, 'reqFtr', requestsListFooterText()),
     ])
     return done.every(Boolean)
   } catch {
@@ -844,6 +890,7 @@ async function openRequestDetail(index: number): Promise<void> {
   if (!item) return
   requestsIndex = index
   requestDetailId = item.id
+  detailNote = ''
   view = 'requestDetail'
   // Stop a second copy of the press from refreshing the new page.
   lastPressAt = Date.now()
@@ -857,6 +904,7 @@ function backToRequests(): void {
   lastBackAt = now
   view = 'requests'
   requestDetailId = null
+  detailNote = ''
   void renderGlasses()
 }
 
@@ -1000,16 +1048,39 @@ function normalizePcm(raw: unknown): Uint8Array | null {
 async function noteOnDetail(text: string): Promise<void> {
   setStatus(text)
   detailNote = text
-  if (view === 'detail') await renderGlasses()
+  if (view === 'detail' || view === 'requestDetail') await renderGlasses()
 }
 
-async function startVoiceReply(): Promise<void> {
-  if (!current) { setStatus('Voice reply: open a message first'); return }
+// Go back from a reply step to the page that started it. A request that
+// left the list in the meantime sends you to the list.
+function endReply(): void {
+  const target = replyTarget
+  replyTarget = { kind: 'slack' }
+  if (target.kind === 'teamwork') {
+    const id = target.item.id
+    const inList = requestsData?.items.some((i) => i.id === id) ?? false
+    requestDetailId = inList ? id : null
+    view = inList ? 'requestDetail' : 'requests'
+  } else {
+    view = current ? 'detail' : 'list'
+  }
+}
+
+// In mock mode a Teamwork reply uses a fixed text and calls no server.
+// The simulator has no spoken audio.
+function isMockTeamworkReply(): boolean {
+  return replyTarget.kind === 'teamwork' && mockDayRequested()
+}
+
+async function startVoiceReply(target: ReplyTarget = { kind: 'slack' }): Promise<void> {
+  const teamwork = target.kind === 'teamwork'
+  if (!teamwork && !current) { setStatus('Voice reply: open a message first'); return }
   if (!bridge) { await noteOnDetail('Voice reply: no Even bridge'); return }
-  if (!hasReplyKey()) {
-    await noteOnDetail('Voice reply: enter reply key on phone first')
+  if (!hasReplyKey() && !(teamwork && mockDayRequested())) {
+    await noteOnDetail(teamwork ? 'Enter reply key on phone first' : 'Voice reply: enter reply key on phone first')
     return
   }
+  replyTarget = target
   detailNote = ''
   pcmChunks = []
   pcmBytes = 0
@@ -1017,8 +1088,8 @@ async function startVoiceReply(): Promise<void> {
   view = 'recording'
   await renderGlasses()
   const ok = await bridge.audioControl(true, AudioInputSource.Glasses).catch(() => false)
-  if (!ok) {
-    view = 'detail'
+  if (!ok && !isMockTeamworkReply()) {
+    endReply()
     await noteOnDetail('Voice reply: could not open glasses mic (permission?)')
     return
   }
@@ -1031,9 +1102,9 @@ async function cancelVoiceReply(note: string): Promise<void> {
   await bridge?.audioControl(false).catch(() => false)
   pcmChunks = []
   transcript = ''
-  view = current ? 'detail' : 'list'
+  endReply()
   setStatus(note)
-  detailNote = view === 'detail' ? note : ''
+  detailNote = view === 'detail' || view === 'requestDetail' ? note : ''
   await renderGlasses()
 }
 
@@ -1041,8 +1112,9 @@ async function stopVoiceReply(): Promise<void> {
   if (view !== 'recording') return
   if (recordTimer) { clearTimeout(recordTimer); recordTimer = null }
   await bridge?.audioControl(false).catch(() => false)
+  const mockReply = isMockTeamworkReply()
   // <0.3s of 16 kHz s16le audio is a mis-tap, not speech.
-  if (pcmBytes < 9600) {
+  if (pcmBytes < 9600 && !mockReply) {
     await cancelVoiceReply('Voice reply: too short — nothing recorded')
     return
   }
@@ -1051,9 +1123,11 @@ async function stopVoiceReply(): Promise<void> {
   transcript = 'Transcribing…'
   await renderGlasses()
   try {
-    transcript = await transcribe(pcmToWavBase64(pcmChunks))
+    transcript = mockReply
+      ? (await import('./requestsMock')).MOCK_VOICE_TRANSCRIPT
+      : await transcribe(pcmToWavBase64(pcmChunks))
     pcmChunks = []
-    setStatus(`Heard: “${transcript}” — press on glasses to send`)
+    setStatus(`Heard: “${transcript}” — press on glasses to ${replyTarget.kind === 'teamwork' ? 'post' : 'send'}`)
     await renderGlasses()
   } catch (err) {
     await cancelVoiceReply(err instanceof Error ? err.message : String(err))
@@ -1063,10 +1137,70 @@ async function stopVoiceReply(): Promise<void> {
 async function sendVoiceReply(): Promise<void> {
   if (view !== 'confirm' || !transcript || transcript === 'Transcribing…') return
   const text = transcript
+  const target = replyTarget
   transcript = ''
+  if (target.kind === 'teamwork') {
+    await sendTeamworkReply(target.item, text)
+    return
+  }
   view = 'detail'
   await actOnCurrent('Voice reply', (m) => replyTo(m, text))
   if (view === 'detail') await renderGlasses()
+}
+
+// Post the confirmed text as a Teamwork comment. The whole text goes to
+// the server, also when the confirm page showed only the start of it.
+// Only one post runs at a time. A press can arrive twice, and
+// sendVoiceReply has already cleared the transcript, so the second one
+// does nothing.
+async function sendTeamworkReply(item: TeamworkRequest, text: string): Promise<void> {
+  if (teamworkPosting) return
+  teamworkPosting = true
+  endReply()
+  setStatus('Posting to Teamwork…')
+  if (view === 'requestDetail') {
+    detailNote = 'Posting to Teamwork…'
+    await renderGlasses()
+  }
+  const onThisDetail = () => view === 'requestDetail' && requestDetailId === item.id
+  try {
+    const result = await postTeamworkReply(item, text)
+    teamworkPosting = false
+    const done = result.mock ? 'Posted (mock)' : 'Posted to Teamwork'
+    // The request is answered. Remove it here and in the cache. The count
+    // in the list title, the dashboard header, and the flyout comes from
+    // requestsData, so it goes down with it.
+    if (requestsData) {
+      requestsData = removeRequest(requestsData, item.id)
+      await persistRequests()
+    }
+    detailNote = ''
+    if (onThisDetail()) {
+      view = 'requests'
+      requestDetailId = null
+    }
+    setStatus(done)
+    showNotice(done)
+  } catch (err) {
+    teamworkPosting = false
+    const status = err instanceof TeamworkReplyError ? err.status : 0
+    const message = err instanceof TeamworkReplyError ? err.message : replyErrorMessage(0)
+    setStatus(message)
+    if (onThisDetail()) {
+      detailNote = message
+      await renderGlasses()
+    }
+    // After a 403 or 409 the list is out of date. Load it again. The
+    // request can leave the list, and then the page goes back to the list.
+    if (replyNeedsRefresh(status)) await refreshRequests('reply')
+    if (!onThisDetail()) showNotice(message)
+  }
+}
+
+function startTeamworkReply(): void {
+  const item = requestsData?.items.find((i) => i.id === requestDetailId)
+  if (view !== 'requestDetail' || !item) return
+  void startVoiceReply({ kind: 'teamwork', item })
 }
 
 function pressMarkRead(): void {
@@ -1132,6 +1266,12 @@ function onGlassesEvent(event: {
     switch (event.menuItemClickEvent.itemID) {
       case MENU.voice:
         if (view === 'detail') void startVoiceReply()
+        break
+      case MENU.requestReply:
+        startTeamworkReply()
+        break
+      case MENU.requestBack:
+        if (view === 'requestDetail') backToRequests()
         break
       case MENU.dismiss:
         void actOnCurrent('Dismiss', dismiss)

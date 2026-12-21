@@ -13,7 +13,7 @@
 //   live POST handlers allow only Content-Type.
 
 import type { DayResponse } from './day'
-import type { RequestsResponse } from './requests'
+import { REPLY_MAX_CHARS, replyErrorMessage, type RequestsResponse, type TeamworkRequest } from './requests'
 
 export const BACKEND = 'https://slack-glasses-server.onrender.com'
 
@@ -82,7 +82,7 @@ export class DayError extends Error {
   }
 }
 
-function mockDayRequested(): boolean {
+export function mockDayRequested(): boolean {
   if (import.meta.env.VITE_DAY_MOCK === '1') return true
   try {
     return window.location.search.includes('mock=day')
@@ -246,4 +246,59 @@ export async function fetchTeamworkRequests(): Promise<RequestsResponse> {
     throw new RequestsError('offline', `Requests: ${typeof failure.error === 'string' ? failure.error : 'server error'}`)
   }
   return body as RequestsResponse
+}
+
+// Reply to a Teamwork request. The server posts the text as a comment in
+// the task, under your name. The key goes in the body, like the Slack
+// reply and the transcription. A failure carries the HTTP status. Status 0
+// means that the server did not answer. The message is plain text that
+// the glasses can show.
+export class TeamworkReplyError extends Error {
+  status: number
+  constructor(status: number, message: string = replyErrorMessage(status)) {
+    super(message)
+    this.status = status
+  }
+}
+
+export interface TeamworkReplyResult {
+  postedAt: string
+  // True when the mock switch is on and the server was not called.
+  mock: boolean
+}
+
+// Waking the server can take a while. A reply that takes longer than this
+// counts as failed, and the app says to check Teamwork first.
+const REPLY_TIMEOUT_MS = 45000
+
+export async function postTeamworkReply(
+  item: Pick<TeamworkRequest, 'id' | 'taskId'>,
+  text: string,
+): Promise<TeamworkReplyResult> {
+  // In mock mode the app never calls the server.
+  if (mockDayRequested()) return { postedAt: new Date().toISOString(), mock: true }
+  if (!replyKey) throw new TeamworkReplyError(0, 'Enter reply key on phone first')
+  const body = text.trim()
+  if (body.length < 1 || body.length > REPLY_MAX_CHARS || !/^\d+$/.test(item.taskId) || !/^\d+$/.test(item.id)) {
+    throw new TeamworkReplyError(400)
+  }
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), REPLY_TIMEOUT_MS)
+  let res: Response
+  try {
+    res = await fetch(`${BACKEND}/api/teamwork/reply`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ key: replyKey, taskId: item.taskId, commentId: item.id, text: body }),
+      signal: controller.signal,
+    })
+  } catch {
+    throw new TeamworkReplyError(0)
+  } finally {
+    clearTimeout(timer)
+  }
+  const data = (await res.json().catch(() => ({}))) as { ok?: boolean; postedAt?: string; error?: string }
+  if (!res.ok) throw new TeamworkReplyError(res.status)
+  if (data.ok === false) throw new TeamworkReplyError(res.status, data.error || 'Reply not accepted')
+  return { postedAt: typeof data.postedAt === 'string' ? data.postedAt : new Date().toISOString(), mock: false }
 }
