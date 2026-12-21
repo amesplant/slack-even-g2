@@ -12,6 +12,8 @@
 //   contract). Sending it as a header too would fail preflight: the
 //   live POST handlers allow only Content-Type.
 
+import type { DayResponse } from './day'
+
 export const BACKEND = 'https://slack-glasses-server.onrender.com'
 
 export interface SlackMessage {
@@ -62,6 +64,60 @@ export async function fetchInbox(): Promise<InboxResponse> {
   }
   if (!res.ok) throw new Error(`inbox HTTP ${res.status}`)
   return (await res.json()) as InboxResponse
+}
+
+// "My day" hours and calendar. The server may be waking from sleep, so
+// the first call can take up to a minute. The app shows cached data
+// while it waits, and this call gives up after 15 seconds.
+const DAY_TIMEOUT_MS = 15000
+
+// 'notConfigured': no reply key, or the server answered 401, 503 or 404.
+// 'offline': the request failed, timed out, or returned another error.
+export class DayError extends Error {
+  kind: 'notConfigured' | 'offline'
+  constructor(kind: 'notConfigured' | 'offline', message: string) {
+    super(message)
+    this.kind = kind
+  }
+}
+
+function mockDayRequested(): boolean {
+  if (import.meta.env.VITE_DAY_MOCK === '1') return true
+  try {
+    return window.location.search.includes('mock=day')
+  } catch {
+    return false
+  }
+}
+
+export async function fetchDay(): Promise<DayResponse> {
+  if (mockDayRequested()) {
+    const { MOCK_DAY } = await import('./dayMock')
+    return structuredClone(MOCK_DAY)
+  }
+  if (!replyKey) throw new DayError('notConfigured', 'Not set up: enter reply key on phone')
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), DAY_TIMEOUT_MS)
+  let res: Response
+  try {
+    res = await fetch(`${BACKEND}/api/day`, {
+      headers: { accept: 'application/json', 'x-reply-key': replyKey },
+      signal: controller.signal,
+    })
+  } catch {
+    throw new DayError('offline', 'Day: server unreachable or too slow')
+  } finally {
+    clearTimeout(timer)
+  }
+  if (res.status === 401 || res.status === 503 || res.status === 404) {
+    throw new DayError('notConfigured', `Not set up: server answered ${res.status}`)
+  }
+  if (!res.ok) throw new DayError('offline', `Day: HTTP ${res.status}`)
+  try {
+    return (await res.json()) as DayResponse
+  } catch {
+    throw new DayError('offline', 'Day: unreadable response')
+  }
 }
 
 async function post(path: string, body: Record<string, unknown>): Promise<void> {

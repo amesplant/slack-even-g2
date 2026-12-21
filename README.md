@@ -13,6 +13,8 @@ Fixes from that test are in code, not yet pushed/retested — see below.**
 
 ## What it does
 
+- **My day** (v0.3.0): the app opens on a dashboard of weekly hours per
+  project. See the My day section below.
 - **Glasses list page**: header (counts by kind) + native list of
   mentions/DMs/watched-channel posts. Swipe temple/ring to move
   focus, press to open, double-press for the system exit dialog.
@@ -52,6 +54,106 @@ Fixes from that test are in code, not yet pushed/retested — see below.**
   optimistic + persisted locally (`removedIds` in bridge storage),
   server sync is best-effort, and failures / missing reply key are
   surfaced on the phone status line and list header.
+
+## My day
+
+The app now opens on My day. It shows how many hours you logged this
+week against the hours planned for each project. The Slack inbox is one
+menu choice away.
+
+**The dashboard.** The top line shows the date on the left, for example
+`MON 21 DEC`, and `Week 1.3 / 31.9h` on the right. A native list shows
+one row per project. Each row has the name, hours logged and planned,
+a 10-cell bar, and the hours left. Overhead and investment rows use the
+same format. A planned row adds the word `planned` when the line has
+room. A project with no hours yet shows `--`. A row with no target and no
+logged hours is hidden. A row with logged hours above 0 stays. The bottom line shows
+`Today 1.3h · 7.7h to go` on the left and `Updated 6:47a` on the right.
+
+**Gestures.**
+
+1. Swipe moves the highlight. The firmware handles scrolling.
+2. Press opens the project detail for the highlighted row.
+3. Tap, then long-press, opens the flyout menu.
+4. Double-press opens the system exit dialog, as it does on the inbox list.
+
+On a project page, press refreshes the hours and double-press goes back.
+The page lists Monday to Friday always. It lists Saturday and Sunday only
+when that day has logged hours above 0. A leave day shows `leave`.
+
+**The flyout menu.** The items are `Refresh hours now`, `Today's plan`,
+`Needs reply (N)`, `Project detail`, `Inbox · Slack`,
+`Requests · Teamwork (soon)`, `Email (soon)`, and `Close menu`.
+`Needs reply (N)` appears only when N is above 0, so the menu has 7 or 8
+items. The firmware allows 10, and each name may use 32 bytes. The two
+`(soon)` items show `Coming soon` for three seconds and do nothing else.
+The inbox menu has a new `My day` item that returns here.
+
+**Meetings that need a reply.** When N is above 0, the top line adds
+`· N to reply`, for example `MON 21 DEC · 2 to reply`. The count shows
+without opening the menu. `Needs reply (N)` opens a text page with one
+line per meeting, such as `Tue 22 13:00 CZI kickoff`, and the note
+`Reply in Google Calendar`. `Today's plan` marks an unanswered invite
+with `?` and a maybe with `~`. The app never sends a reply to Google.
+
+**When the app fetches hours.** The app asks the server for hours at
+launch, on `Refresh hours now`, and on a press in a detail page. It does
+not poll. The inbox keeps its own 60 second poll, and the two do not
+share a loop. The last answer is cached under `dayCache` in bridge
+storage, so the dashboard draws at once and updates when fresh data
+arrives. While the request runs, the footer shows `Updating… 6:47a`.
+If the request fails, the cached numbers stay and the footer says
+`Offline`. If the server answers 401, 503, or 404, the footer says
+`Not set up`. With no cache and no network, the page reads
+`No data yet. Press to retry.` The first call can take up to a minute
+on a sleeping free host, and the app gives up after 15 seconds.
+
+**Warnings.** The footer adds `(old)` to the update time when the
+response is stale or a warning says the hours are older. The first
+warning gets its own footer line when the list has 6 rows or fewer.
+With more rows, the footer ends with `!` instead.
+
+**Server contract.** `GET /api/day` with the header `X-Reply-Key`. The
+types live in `src/day.ts` under `DayResponse`. These fields are
+optional extras that the first server may not send yet:
+`leaveDates` (a list of `YYYY-MM-DD` dates) or `leave: true` on a daily
+entry, which makes the project page show `leave` for that day. The
+fields `needsReply`, `needsReplyCount`, and `rsvp` on each event drive
+the reply notice. A missing field counts as zero or empty.
+
+**Try it without the server.** Mock mode returns the sample week in
+`src/dayMock.ts`. It has six rows, and the dashboard hides one of them, a leave day on 25 December, five
+events, and two meetings that need a reply. Use either switch:
+
+```bash
+VITE_DAY_MOCK=1 npm run dev                       # env switch
+# or add ?mock=day to the page URL:
+node node_modules/@evenrealities/evenhub-simulator/bin/index.js \
+  "http://localhost:5173/?mock=day" --automation-port 9898
+```
+
+In a plain desktop browser, the phone page shows a text copy of the
+dashboard. The simulator needs a display. On Windows it opens a window,
+and `curl http://127.0.0.1:9898/api/screenshot/glasses -o shot.png`
+saves what the glasses show. The `?mock=day` switch works in every build, including a packed one.
+Do not set `VITE_DAY_MOCK` when you build a package.
+
+**Tests.** Run `npm test`. It checks the pure helpers in `src/day.ts`
+with Node's built-in test runner, so it adds no dependency. It needs
+Node 22.18 or newer. The checks cover byte limits with multi-byte
+characters, rounding, missing hours, leave days, the plan and reply
+pages, and the menu name limit.
+
+**Progress bar style.** `BAR_STYLE` in `src/day.ts` picks the bar. The
+default is ASCII: `[###.......]`. The simulator draws `█` but drops `░`,
+so the block style loses its empty cells there. Change the constant to
+`'block'` only after you see both glyphs on the glasses.
+
+**Not verified on hardware.** Whether the font has `░` and `█`. How
+many list rows are visible at once, and how the list scrolls with 8 or
+more rows. Whether the list reports the highlighted row before a press,
+which `Project detail` in the menu needs. Whether the 8-item flyout
+shows all items. The simulator showed 5 at a time.
 
 ## Platform facts (verified 2026-12-20)
 
@@ -99,6 +201,8 @@ npm install
 npm run dev            # Vite on :5173, host 0.0.0.0
 npm run sim            # simulator (needs the global install or the
                        # platform binary in node_modules/@evenrealities/)
+npm run check          # type check
+npm test               # My day helper checks (Node 22.18+)
 npm run build          # tsc + vite build -> dist/
 npm run pack           # -> slack-inbox.ehpk
 ```

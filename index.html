@@ -14,6 +14,8 @@
         border-radius: 8px; background: #2ea043; color: #fff; }
       button.secondary { background: #333; }
       #status { margin-top: 14px; font-size: 14px; color: #9e9; white-space: pre-wrap; }
+      #day-summary { margin-top: 14px; padding: 10px; background: #1c1c1c; border-radius: 8px;
+        font-size: 14px; white-space: pre-wrap; font-family: ui-monospace, monospace; }
       #selected { margin-top: 14px; padding: 10px; background: #1c1c1c; border-radius: 8px;
         font-size: 14px; white-space: pre-wrap; }
       .hint { font-size: 13px; color: #888; }
@@ -21,7 +23,9 @@
   </head>
   <body>
     <h1>Slack Inbox</h1>
-    <p class="hint">Your mentions, DMs and watched channels render on the G2.
+    <p class="hint">The glasses open on My day: hours worked against hours
+      planned for each project this week. Press a row for its detail. Tap, then
+      long-press, opens the menu. Below, the inbox: your mentions, DMs and watched channels render on the G2.
       Swipe on the temple to scroll, press to open, double-press to go back.
       In a message: press = mark read, contextual menu (tap, then long-press)
       = Dismiss / quick replies / Refresh.</p>
@@ -30,6 +34,9 @@
     <input id="key" type="password" autocomplete="off" placeholder="Enter once" />
     <button id="save-key">Save key</button>
     <button id="refresh" class="secondary">Refresh inbox</button>
+    <button id="refresh-day" class="secondary">Refresh hours</button>
+
+    <div id="day-summary">No hours loaded yet.</div>
 
     <div id="selected">No message open on the glasses yet.</div>
 
