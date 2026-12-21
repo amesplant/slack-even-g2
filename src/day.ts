@@ -148,12 +148,14 @@ export function fitBytes(text: string, maxBytes: number): string {
   return out.trimEnd() + ellipsis
 }
 
-// One decimal, half rounds up, and never "-0.0". A null value is "--".
+// Hours with at most one decimal. Half rounds up. A whole number has no
+// ".0", so 16 is "16" and 7.4 stays "7.4". A small negative value that
+// rounds to zero is "0", never "-0". A null value is "--".
 export function fmtHours(value: number | null | undefined): string {
   if (value === null || value === undefined || !Number.isFinite(value)) return '--'
   const tenths = Math.round(value * 10 + (value < 0 ? -1e-9 : 1e-9))
   const rounded = tenths / 10
-  return (rounded === 0 ? 0 : rounded).toFixed(1)
+  return (rounded === 0 ? 0 : rounded).toFixed(1).replace(/\.0$/, '')
 }
 
 export function progressBar(
@@ -182,7 +184,7 @@ function remainingOf(row: DayRow): number | null {
 function hoursLeftText(row: DayRow): string {
   const remaining = remainingOf(row)
   if (remaining === null) return ''
-  if (remaining < 0 && fmtHours(-remaining) !== '0.0') return `${fmtHours(-remaining)} over`
+  if (remaining < 0 && fmtHours(-remaining) !== '0') return `${fmtHours(-remaining)} over`
   return `${fmtHours(remaining)} left`
 }
 
@@ -201,7 +203,7 @@ export function visibleRows(data: Pick<DayResponse, 'rows'>): DayRow[] {
 // ASCII letters and the "…" mark, so the label shows six characters.
 const MIN_LABEL_BYTES = 8
 
-// One list item, for example "BAMPFA 0.0/16.0 ░░░░░░░░ 16.0 left".
+// One list item, for example "BAMPFA 0/16 ░░░░░░░░ 16 left".
 // The line never passes maxBytes. When the line is too long, the label
 // shrinks first, down to MIN_LABEL_BYTES. If the label would shrink
 // further, rowLine drops the "left" or "over" text and gives that room
@@ -369,7 +371,7 @@ export function detailLines(row: DayRow, data: Pick<DayResponse, 'leaveDates'>):
   lines.push(
     remaining === null
       ? 'Remaining --'
-      : remaining < 0 && fmtHours(-remaining) !== '0.0'
+      : remaining < 0 && fmtHours(-remaining) !== '0'
         ? `Over by ${fmtHours(-remaining)}h`
         : `Remaining ${fmtHours(remaining)}h`,
   )
@@ -398,7 +400,7 @@ export function rsvpMark(rsvp: Rsvp | undefined): string {
   return rsvp === 'needsAction' ? '?' : rsvp === 'tentative' ? '~' : ''
 }
 
-// The bar line for the plan page, for example "Today 1.3/9.0 █░░░░░░░".
+// The bar line for the plan page, for example "Today 1.3/9 █░░░░░░░".
 // The server sends no field for the hours planned today. So the planned
 // hours are loggedHours plus hoursLeft. The line is null when either
 // value is missing or the planned hours are 0 or less.

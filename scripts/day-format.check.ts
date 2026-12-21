@@ -44,14 +44,39 @@ function day(over: Partial<DayResponse> = {}): DayResponse {
   return { ...structuredClone(MOCK_DAY), ...over }
 }
 
-test('fmtHours rounds half up to one decimal and never shows -0.0', () => {
+test('fmtHours rounds half up to one decimal and never shows -0', () => {
   assert.equal(fmtHours(0.25), '0.3')
   assert.equal(fmtHours(1.05), '1.1')
   assert.equal(fmtHours(31.94), '31.9')
   assert.equal(fmtHours(6.4), '6.4')
-  assert.equal(fmtHours(0), '0.0')
-  assert.equal(fmtHours(-0.04), '0.0')
+  assert.equal(fmtHours(7.36), '7.4')
+  assert.equal(fmtHours(0), '0')
+  assert.equal(fmtHours(-0.04), '0')
   assert.equal(fmtHours(-1.25), '-1.3')
+})
+
+test('fmtHours drops ".0" from a whole number', () => {
+  assert.equal(fmtHours(0), '0')
+  assert.equal(fmtHours(1), '1')
+  assert.equal(fmtHours(9), '9')
+  assert.equal(fmtHours(16), '16')
+  assert.equal(fmtHours(120), '120')
+  assert.equal(fmtHours(100), '100')
+  assert.equal(fmtHours(-4), '-4')
+})
+
+test('fmtHours drops ".0" after rounding, and keeps real decimals', () => {
+  assert.equal(fmtHours(1.04), '1')
+  assert.equal(fmtHours(2.96), '3')
+  assert.equal(fmtHours(7.4), '7.4')
+  assert.equal(fmtHours(0.5), '0.5')
+  assert.equal(fmtHours(10.1), '10.1')
+})
+
+test('fmtHours prints 0, not -0, for a small negative value and for -0', () => {
+  assert.equal(fmtHours(-0.04), '0')
+  assert.equal(fmtHours(-0.049), '0')
+  assert.equal(fmtHours(-0), '0')
 })
 
 test('fmtHours rounds 1.25 to 1.3 and 7.75 to 7.8', () => {
@@ -63,7 +88,7 @@ test('fmtHours rounds 1.25 to 1.3 and 7.75 to 7.8', () => {
 test('fmtHours rounds every two-decimal value that ends in 5 up, with no float errors', () => {
   for (let i = 0; i <= 3200; i++) {
     const value = (i * 10 + 5) / 100 // 0.05, 0.15, ... 320.05
-    const expected = ((i + 1) / 10).toFixed(1)
+    const expected = ((i + 1) / 10).toFixed(1).replace(/\.0$/, '')
     assert.equal(fmtHours(value), expected, String(value))
   }
 })
@@ -142,13 +167,33 @@ test('a block bar is 24 bytes and an ascii bar is 12 bytes', () => {
 
 test('rowLine formats name, hours, bar, and hours left', () => {
   const line = rowLine(row({ label: 'BAMPFA', target: 16, logged: 0, remaining: 16 }), 'ascii')
-  assert.equal(line, 'BAMPFA 0.0/16.0 [..........] 16.0 left')
+  assert.equal(line, 'BAMPFA 0/16 [..........] 16 left')
 })
 
 test('rowLine formats a block row with the 8-cell bar', () => {
   const line = rowLine(row({ label: 'BAMPFA', target: 16, logged: 0, remaining: 16 }), 'block')
-  assert.equal(line, 'BAMPFA 0.0/16.0 ░░░░░░░░ 16.0 left')
+  assert.equal(line, 'BAMPFA 0/16 ░░░░░░░░ 16 left')
   assert.equal(rowLine(row({ label: 'BAMPFA', target: 16, logged: 0, remaining: 16 })), line)
+})
+
+test('rowLine shows whole and decimal hours side by side', () => {
+  assert.equal(
+    rowLine(row({ label: 'Credit Karma', target: 4, logged: 1, remaining: 3 })),
+    'Credit Karma 1/4 ██░░░░░░ 3 left',
+  )
+  assert.equal(
+    rowLine(row({ label: 'CZI', target: 7.36, logged: 0, remaining: 7.36 })),
+    'CZI 0/7.4 ░░░░░░░░ 7.4 left',
+  )
+  assert.equal(
+    rowLine(row({ label: 'Company/Internal', kind: 'planned', target: 1.5, logged: 0.25, remaining: 1.25 })),
+    'Company/Internal 0.3/1.5 █░░░░░░░ 1.3 left',
+  )
+})
+
+test('rowLine says "0 left" and not "0 over" when the overage rounds to zero', () => {
+  const line = rowLine(row({ label: 'Edge', target: 4, logged: 4.04, remaining: -0.04 }), 'ascii')
+  assert.equal(line, 'Edge 4/4 [##########] 0 left')
 })
 
 test('rowLine shows -- when logged is null', () => {
@@ -185,30 +230,45 @@ test('rowLine never passes 63 bytes, in either bar style', () => {
 
 test('rowLine keeps the numbers when it cuts a long label', () => {
   const line = rowLine(row({ label: 'x'.repeat(80), target: 16, logged: 12.5, remaining: 3.5 }), 'block')
-  assert.ok(line.endsWith(' 12.5/16.0 ██████░░ 3.5 left'))
+  assert.ok(line.endsWith(' 12.5/16 ██████░░ 3.5 left'))
   assert.ok(line.includes('…'))
 })
 
-test('rowLine worst case: a long label, a 16.0 target, and "over" text fit in 63 bytes', () => {
+test('rowLine worst case: a long label, a 16 target, and "over" text fit in 63 bytes', () => {
   const line = rowLine(row({ label: 'CZI (3 projects)', target: 16, logged: 20, remaining: -4 }), 'block')
   assert.ok(byteLength(line) <= MAX_ITEM_BYTES, String(byteLength(line)))
-  assert.equal(line, 'CZI (3 projects) 20.0/16.0 ████████ 4.0 over')
+  assert.equal(line, 'CZI (3 projects) 20/16 ████████ 4 over')
+})
+
+test('rowLine worst case with decimals: 100.5/100.5 and "over" text fit in 63 bytes', () => {
+  const r = row({ label: 'CZI (3 projects)', target: 100.5, logged: 120.5, remaining: -20.5 })
+  const line = rowLine(r, 'block')
+  assert.ok(byteLength(line) <= MAX_ITEM_BYTES, String(byteLength(line)))
+  assert.equal(line, 'CZI (3 projects) 120.5/100.5 ████████ 20.5 over')
 })
 
 test('rowLine cuts the label to 6 characters before it drops the left text', () => {
-  // The numbers and bar take 47 bytes, so a 55-byte limit leaves 8 for the label.
+  // The hours, bar, and "over" text take 41 bytes, so a 49-byte limit leaves 8 for the label.
   const r = row({ label: 'Credit Karma', target: 100, logged: 120, remaining: -20 })
-  const line = rowLine(r, 'block', 55)
-  assert.equal(line, 'Credi… 120.0/100.0 ████████ 20.0 over')
-  assert.ok(byteLength(line) <= 55)
+  const line = rowLine(r, 'block', 49)
+  assert.equal(line, 'Credi… 120/100 ████████ 20 over')
+  assert.ok(byteLength(line) <= 49)
 })
 
 test('rowLine drops the left text before it cuts the label below 6 characters', () => {
   // One byte less leaves 7 bytes for the label. The line drops "over" and keeps the label.
   const r = row({ label: 'Credit Karma', target: 100, logged: 120, remaining: -20 })
-  const line = rowLine(r, 'block', 54)
-  assert.equal(line, 'Credit Karma 120.0/100.0 ████████')
-  assert.ok(byteLength(line) <= 54)
+  const line = rowLine(r, 'block', 48)
+  assert.equal(line, 'Credit Karma 120/100 ████████')
+  assert.ok(byteLength(line) <= 48)
+})
+
+test('rowLine keeps more of a long label now that whole hours are shorter', () => {
+  // "0/16" and "16 left" are 4 bytes shorter than "0.0/16.0" and "16.0 left" were.
+  const line = rowLine(row({ label: 'x'.repeat(80), target: 16, logged: 0, remaining: 16 }), 'block')
+  assert.equal(byteLength(line), MAX_ITEM_BYTES)
+  assert.ok(line.endsWith(' 0/16 ░░░░░░░░ 16 left'))
+  assert.equal(line.indexOf('…'), 63 - byteLength(' 0/16 ░░░░░░░░ 16 left') - 3)
 })
 
 test('rowLine never passes a small byte limit, with any label', () => {
@@ -282,13 +342,13 @@ test('warningLine returns the first warning, cut to fit', () => {
 test('detailLines lists every day, including 0 hours and leave days', () => {
   const lines = detailLines(MOCK_DAY.rows[1], MOCK_DAY)
   assert.equal(lines[0], 'Credit Karma')
-  assert.ok(lines.includes('Target 4.0h'))
-  assert.ok(lines.includes('Logged 1.0h'))
-  assert.ok(lines.includes('Remaining 3.0h'))
-  assert.ok(lines.includes('Mon 21  1.0h'))
-  assert.ok(lines.includes('Tue 22  0.0h'))
+  assert.ok(lines.includes('Target 4h'))
+  assert.ok(lines.includes('Logged 1h'))
+  assert.ok(lines.includes('Remaining 3h'))
+  assert.ok(lines.includes('Mon 21  1h'))
+  assert.ok(lines.includes('Tue 22  0h'))
   assert.ok(lines.includes('Fri 25  leave'))
-  assert.equal(lines.at(-1), 'Total 1.0h')
+  assert.equal(lines.at(-1), 'Total 1h')
 })
 
 test('detailLines hides Saturday and Sunday with no hours, and always lists Monday to Friday', () => {
@@ -310,13 +370,13 @@ test('detailLines shows a weekend day only when it has hours above 0', () => {
   })
   const lines = detailLines(r, { leaveDates: ['2026-12-25'] })
   assert.ok(lines.includes('Fri 25  leave'))
-  assert.ok(lines.includes('Sat 26  2.0h'))
+  assert.ok(lines.includes('Sat 26  2h'))
   assert.ok(!lines.some((l) => l.startsWith('Sun')))
 })
 
-test('a Monday to Friday day with 0 hours still shows 0.0h', () => {
+test('a Monday to Friday day with 0 hours still shows 0h', () => {
   const lines = detailLines(MOCK_DAY.rows[0], MOCK_DAY)
-  assert.ok(lines.includes('Wed 23  0.0h'))
+  assert.ok(lines.includes('Wed 23  0h'))
 })
 
 test('isRowVisible hides a row with no target and no hours, and keeps one with logged hours', () => {
@@ -371,13 +431,13 @@ test('planLines marks events by answer and sorts by time', () => {
 test('planLines puts a bar line under the hours left on a working day', () => {
   const lines = planLines(MOCK_DAY)
   assert.equal(lines[0], 'Hours left today: 7.7h')
-  assert.equal(lines[1], 'Today 1.3/9.0 █░░░░░░░')
+  assert.equal(lines[1], 'Today 1.3/9 █░░░░░░░')
   assert.equal(lines[2], '')
 })
 
 test('planLines shows a partly filled bar for half the planned hours', () => {
   const half = day({ day: { ...MOCK_DAY.day, loggedHours: 4.5, hoursLeft: 4.5 } })
-  assert.equal(planLines(half)[1], 'Today 4.5/9.0 ████░░░░')
+  assert.equal(planLines(half)[1], 'Today 4.5/9 ████░░░░')
 })
 
 test('planLines shows no bar on a day off', () => {
@@ -398,8 +458,8 @@ test('planLines shows no bar when logged or left hours are null', () => {
 test('todayBarLine skips planned hours of 0 or less, and honors the ascii style', () => {
   assert.equal(todayBarLine({ working: true, loggedHours: 0, hoursLeft: 0 }), null)
   assert.equal(todayBarLine({ working: true, loggedHours: 2, hoursLeft: -3 }), null)
-  assert.equal(todayBarLine({ working: true, loggedHours: 0, hoursLeft: 8 }), 'Today 0.0/8.0 ░░░░░░░░')
-  assert.equal(todayBarLine({ working: true, loggedHours: 4, hoursLeft: 4 }, 'ascii'), 'Today 4.0/8.0 [#####.....]')
+  assert.equal(todayBarLine({ working: true, loggedHours: 0, hoursLeft: 8 }), 'Today 0/8 ░░░░░░░░')
+  assert.equal(todayBarLine({ working: true, loggedHours: 4, hoursLeft: 4 }, 'ascii'), 'Today 4/8 [#####.....]')
 })
 
 test('planLines counts the bar line against the character limit', () => {
@@ -410,7 +470,7 @@ test('planLines counts the bar line against the character limit', () => {
   for (const limit of [200, 400, 900]) {
     const lines = planLines(day({ day: { ...MOCK_DAY.day, events } }), limit)
     assert.ok(lines.join('\n').length <= limit, `${limit}: ${lines.join('\n').length}`)
-    assert.equal(lines[1], 'Today 1.3/9.0 █░░░░░░░')
+    assert.equal(lines[1], 'Today 1.3/9 █░░░░░░░')
     assert.ok(lines.at(-1)?.startsWith('+'))
   }
 })
@@ -479,4 +539,39 @@ test('normalizeDay fills missing lists and rejects bad input', () => {
   assert.equal(n.needsReplyCount, 0)
   const full = normalizeDay(JSON.parse(JSON.stringify(MOCK_DAY)))
   assert.equal(full?.needsReplyCount, 2)
+})
+
+test('headerRight, footerLeft, and the plan lines drop ".0" from whole hours', () => {
+  assert.equal(headerRight({ totals: { target: 28, logged: 4, remaining: 24 } }), 'Week 4 / 28h')
+  assert.equal(headerRight({ totals: { target: 28.9, logged: 1.3, remaining: 27.6 } }), 'Week 1.3 / 28.9h')
+  const whole = day({ day: { ...MOCK_DAY.day, loggedHours: 1, hoursLeft: 8 } })
+  assert.equal(footerLeft(whole), 'Today 1h · 8h to go')
+  const lines = planLines(whole)
+  assert.equal(lines[0], 'Hours left today: 8h')
+  assert.equal(lines[1], 'Today 1/9 █░░░░░░░')
+})
+
+test('detailLines shows whole hours with no ".0" and keeps decimals', () => {
+  const r = row({
+    label: 'Mixed',
+    target: 4,
+    logged: 2.5,
+    remaining: 1.5,
+    daily: [
+      { date: '2026-12-21', logged: 2 },
+      { date: '2026-12-22', logged: 0.5 },
+    ],
+  })
+  const lines = detailLines(r, {})
+  assert.deepEqual(lines.slice(0, 4), ['Mixed', 'Target 4h', 'Logged 2.5h', 'Remaining 1.5h'])
+  assert.ok(lines.includes('Mon 21  2h'))
+  assert.ok(lines.includes('Tue 22  0.5h'))
+  assert.equal(lines.at(-1), 'Total 2.5h')
+})
+
+test('detailLines says "Over by" only when the overage is at least 0.05 hours', () => {
+  const over = detailLines(row({ target: 4, logged: 5, remaining: -1 }), {})
+  assert.ok(over.includes('Over by 1h'))
+  const edge = detailLines(row({ target: 4, logged: 4.04, remaining: -0.04 }), {})
+  assert.ok(edge.includes('Remaining 0h'))
 })
