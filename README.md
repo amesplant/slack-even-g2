@@ -21,9 +21,10 @@ Fixes from that test are in code, not yet pushed/retested — see below.**
   mentions/DMs/watched-channel posts. Swipe temple/ring to move
   focus, press to open, double-press for the system exit dialog.
 - **Detail page**: full message in a scrolling text container.
-  Press = mark read + back; double-press = back; contextual menu
+  Press = mark read + back; double-press = back and clear (v0.3.2:
+  the message is dismissed, like the Dismiss item); contextual menu
   (tap, then long-press) = Dismiss, Mark read, Reply by voice, Refresh,
-  Back to list, My day. Replies use voice only. The app has no
+  Back (clears), My day. "My day" keeps the message. Replies use voice only. The app has no
   scripted quick replies.
 - **Phone page** (`index.html` in the Even app WebView): reply-key
   entry, refresh, and typed reply to the message open on the glasses.

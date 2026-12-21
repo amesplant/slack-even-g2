@@ -12,7 +12,9 @@
 //     Handling only sysEvent made ring/temple single-press a no-op
 //     on hardware (2026-12-21) while double-press/menu worked.
 //     menu (tap then long-press) = Dismiss / Mark read / Reply by voice /
-//     Refresh / Back to list / My day. Replies use voice only.
+//     Refresh / Back (clears) / My day. Replies use voice only.
+//     Going back from a message dismisses it. Double-press and "Back
+//     (clears)" do the same as Dismiss. "My day" keeps the message.
 // Voice reply: menu "Reply by voice" records raw mic PCM (16 kHz
 // s16le, g2-microphone permission), wraps it as WAV, and POSTs it to
 // the companion server's /api/transcribe (STT key in Render env).
@@ -197,7 +199,7 @@ function menuObject(): MenuContainerProperty {
       new MenuItemProperty({ itemName: 'Mark read', itemID: MENU.markRead }),
       new MenuItemProperty({ itemName: 'Reply by voice', itemID: MENU.voice }),
       new MenuItemProperty({ itemName: 'Refresh', itemID: MENU.refresh }),
-      new MenuItemProperty({ itemName: 'Back to list', itemID: MENU.back }),
+      new MenuItemProperty({ itemName: 'Back (clears)', itemID: MENU.back }),
       new MenuItemProperty({ itemName: 'My day', itemID: MENU.myDay }),
     ],
   })
@@ -255,7 +257,7 @@ function detailPage(msg: SlackMessage): CreateStartUpPageContainer {
   const note = detailNote ? `${detailNote}\n\n` : ''
   const body = truncate(
     `${note}${kindLabel(msg.kind)} · ${msg.author} · ${msg.channel} · ${msg.time}\n\n${msg.text}\n\n` +
-      'Press: mark read · Double-press: back · Menu: voice reply / dismiss',
+      'Press: mark read · Double-press: back and clear · Menu: voice reply / dismiss',
     MAX_TEXT_CHARS,
   )
   return new CreateStartUpPageContainer({
@@ -683,6 +685,22 @@ async function backToList(): Promise<void> {
   await renderGlasses()
 }
 
+// Leave the open message for the list and dismiss it. This is the same
+// removal as the Dismiss menu item. The server sync runs after the
+// return to the list, so a slow server never holds up the glasses.
+// A double-press can arrive as both a textEvent and a sysEvent, so a
+// second call within 900 ms does nothing.
+function backAndClear(): void {
+  if (view !== 'detail') {
+    void backToList()
+    return
+  }
+  const now = Date.now()
+  if (now - lastPressAt < 900) return
+  lastPressAt = now
+  void actOnCurrent('Dismiss', dismiss)
+}
+
 async function persistRemoved(): Promise<void> {
   const ids = [...removedIds].slice(-200)
   removedIds = new Set(ids)
@@ -839,7 +857,7 @@ function doublePressAction(): void {
   if (view === 'recording' || view === 'confirm') {
     void cancelVoiceReply('Voice reply cancelled')
   } else if (view === 'detail') {
-    void backToList()
+    backAndClear()
   } else if (view === 'dayDetail' || view === 'dayPlan' || view === 'needsReply') {
     void backToDay()
   } else if (view === 'day') {
@@ -878,7 +896,7 @@ function onGlassesEvent(event: {
         void refresh('menu')
         break
       case MENU.back:
-        void backToList()
+        backAndClear()
         break
       case MENU.myDay:
         if (view === 'list' || view === 'detail') void backToDay()
