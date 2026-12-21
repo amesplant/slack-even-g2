@@ -68,8 +68,8 @@ menu choice away.
 **The dashboard.** The top line shows the date on the left, for example
 `MON 21 DEC`, and `Week 1.3 / 31.9h` on the right. A native list shows
 one row per project. Each row has the name, hours logged and planned,
-an 8-cell block bar, and the hours left, for example
-`BAMPFA 0/16 ░░░░░░░░ 16 left`. Overhead and investment rows use the
+an 8-cell bar, and the hours left, for example
+`BAMPFA 0/16 □□□□□□□□ 16 left`. Overhead and investment rows use the
 same format. Every screen shows hours with one decimal at most. Half
 rounds up. A whole number has no `.0`, so 16 shows as `16` and 7.4 stays
 `7.4`. A planned row adds the word `planned` when the line has
@@ -90,9 +90,9 @@ when that day has logged hours above 0. A leave day shows `leave`.
 
 **The flyout menu.** The items are `Refresh hours now`, `Today's plan`,
 `Needs reply (N)`, `Project detail`, `Inbox · Slack`,
-`Requests · Teamwork (soon)`, `Email (soon)`, `Bar styles`, and
-`Close menu`. `Needs reply (N)` appears only when N is above 0, so the
-menu has 8 or 9 items. The firmware allows 10, and each name may use 32 bytes. The two
+`Requests · Teamwork (soon)`, `Email (soon)`, and `Close menu`.
+`Needs reply (N)` appears only when N is above 0, so the menu has 7 or 8
+items. The firmware allows 10, and each name may use 32 bytes. The two
 `(soon)` items show `Coming soon` for three seconds and do nothing else.
 The inbox menu has a new `My day` item that returns here.
 
@@ -102,7 +102,7 @@ without opening the menu. `Needs reply (N)` opens a text page with one
 line per meeting, such as `Tue 22 13:00 CZI kickoff`, and the note
 `Reply in Google Calendar`. `Today's plan` marks an unanswered invite
 with `?` and a maybe with `~`. On a working day it also shows a bar
-under the hours left, for example `Today 1.3/9 █░░░░░░░`. The planned
+under the hours left, for example `Today 1.3/9 ■□□□□□□□`. The planned
 hours are the hours logged today plus the hours left. A day off or a
 missing value shows no bar. The app never sends a reply to Google.
 
@@ -154,24 +154,23 @@ Node 22.18 or newer. The checks cover byte limits with multi-byte
 characters, rounding, missing hours, leave days, the plan and reply
 pages, and the menu name limit.
 
-**Progress bar style.** `BAR_STYLE` in `src/day.ts` picks the bar. The
-default is `'block'`: filled cells `█` and empty cells `░`, 8 cells
-wide, for example `██░░░░░░`. Each glyph takes 3 bytes, and a list item may
-hold 63 bytes. So the bar has 8 cells, not 10. When a row is too long,
-the label shrinks first, but never below 6 characters. After that, the
-row drops the `left` or `over` text. If the glasses show gaps in the bar,
-set `BAR_STYLE` to `'ascii'`. That style draws `[###.......]` with 10
-cells and works in any font. The simulator draws `█` but drops `░`, so
-the empty cells are blank there.
+**Progress bar style.** The bar is `■■■□□□□□`. Filled cells use `■`,
+empty cells use `□`, and the bar is 8 cells wide. The dashboard rows and
+`Today's plan` both use it. You picked this style on your glasses on
+2026-12-21. Each glyph takes 3 bytes, and a list item may hold 63 bytes.
+So the bar has 8 cells, not 10. When a row is too long, the label shrinks
+first, but never below 6 characters. After that, the row drops the
+`left` or `over` text.
 
-**Bar styles page (temporary).** The `Bar styles` flyout item shows seven
-bars, letters A to G, so you can see which glyphs the glasses draw. Pick
-a letter, then set `BAR_STYLE` in `src/day.ts` to that style's name. The page goes away once you pick.
+To change the style, change one value. `BAR_STYLE` in `src/day.ts`
+takes any name in the `BAR_STYLES` table next to it. The table also
+holds `'block'`, `'parallelogram'`, `'tall'`, `'block-shade'`,
+`'dark-shade'`, and `'block-outline'`. Set `BAR_STYLE` to `'ascii'` if a
+font lacks the glyphs. That style draws `[###.......]` with 10 cells and
+works in any font.
 
-**Not verified on hardware.** Whether the font has `░` and `█`. The
-block bar is now the default, so this is the first thing to check. How
-many list rows are visible at once, and how the list scrolls with 8 or
-more rows. Whether the list reports the highlighted row before a press,
+**Not verified on hardware.** How many list rows are visible at once, and
+how the list scrolls with 8 or more rows. Whether the list reports the highlighted row before a press,
 which `Project detail` in the menu needs. Whether the 8-item flyout
 shows all items. The simulator showed 5 at a time.
 

@@ -80,12 +80,12 @@ export const MAX_ITEM_BYTES = 63
 
 // Progress bar look. Change BAR_STYLE to switch styles. It takes any name
 // in BAR_STYLES below.
-//   'block': ███░░░░░  the default, 8 cells wide
+//   'solid-outline': ■■■□□□□□  the default, 8 cells wide
 //   'ascii': [###.......]  safe in any font, 10 cells wide
-// The glasses firmware drops any glyph that its font lacks, and the docs
-// do not say which glyphs exist. If the glasses show gaps or blanks in
-// the bar, set BAR_STYLE to 'ascii'. The temporary Bar styles page shows
-// the candidates on the glasses.
+// The user picked 'solid-outline' on their glasses on 2026-12-21, so the
+// font has both glyphs. The glasses firmware drops any glyph that its
+// font lacks. If a different font shows gaps or blanks in the bar, set
+// BAR_STYLE to 'ascii'. That style stays as the fallback.
 export type BarStyle =
   | 'ascii'
   | 'block'
@@ -96,7 +96,7 @@ export type BarStyle =
   | 'dark-shade'
   | 'block-outline'
 
-export const BAR_STYLE: BarStyle = 'block'
+export const BAR_STYLE: BarStyle = 'solid-outline'
 
 // One bar style. A bar is `cells` cells wide. Filled cells use `filled`
 // and the rest use `empty`. A framed bar adds "[" and "]" around the cells.
@@ -119,17 +119,6 @@ export const BAR_STYLES: Record<BarStyle, BarGlyphs> = {
   'dark-shade': { filled: '▓', empty: '░', cells: 8, framed: false },
   'block-outline': { filled: '█', empty: '□', cells: 8, framed: false },
 }
-
-// The styles on the Bar styles page after the current one, in page order.
-// Letter B is the first, letter C is the second, and so on.
-export const BAR_CANDIDATES: BarStyle[] = [
-  'solid-outline',
-  'parallelogram',
-  'tall',
-  'block-shade',
-  'dark-shade',
-  'block-outline',
-]
 
 export function barCells(style: BarStyle): number {
   return BAR_STYLES[style].cells
@@ -244,7 +233,7 @@ export function visibleRows(data: Pick<DayResponse, 'rows'>): DayRow[] {
 // ASCII letters and the "…" mark, so the label shows six characters.
 const MIN_LABEL_BYTES = 8
 
-// One list item, for example "BAMPFA 0/16 ░░░░░░░░ 16 left".
+// One list item, for example "BAMPFA 0/16 □□□□□□□□ 16 left".
 // The line never passes maxBytes. When the line is too long, the label
 // shrinks first, down to MIN_LABEL_BYTES. If the label would shrink
 // further, rowLine drops the "left" or "over" text and gives that room
@@ -441,7 +430,7 @@ export function rsvpMark(rsvp: Rsvp | undefined): string {
   return rsvp === 'needsAction' ? '?' : rsvp === 'tentative' ? '~' : ''
 }
 
-// The bar line for the plan page, for example "Today 1.3/9 █░░░░░░░".
+// The bar line for the plan page, for example "Today 1.3/9 ■□□□□□□□".
 // The server sends no field for the hours planned today. So the planned
 // hours are loggedHours plus hoursLeft. The line is null when either
 // value is missing or the planned hours are 0 or less.
@@ -492,21 +481,6 @@ export function planLines(
   }
   if (shown < events.length) lines.push(`+${events.length - shown} more`)
   return lines
-}
-
-// The temporary Bar styles page. Letter A is the current style. Letters
-// B to G are the candidates in BAR_CANDIDATES order. Every line shows the
-// same sample, 3 of 8, so the styles compare fairly. Two more lines show
-// letter A empty and full, but only when they fit in maxChars.
-export function barStyleLines(maxChars = 900): string[] {
-  const styles: BarStyle[] = [BAR_STYLE, ...BAR_CANDIDATES]
-  const lines = styles.map(
-    (style, i) => `${String.fromCharCode(65 + i)} 3/8 ${progressBar(3, 8, style)}`,
-  )
-  lines.push('Pick a letter and tell Claude.')
-  const extra = [`A 0/8 ${progressBar(0, 8, BAR_STYLE)}`, `A 8/8 ${progressBar(8, 8, BAR_STYLE)}`]
-  const withExtra = [...lines, '', ...extra]
-  return withExtra.join('\n').length <= maxChars ? withExtra : lines
 }
 
 // The text page for meetings with no answer. Each line is

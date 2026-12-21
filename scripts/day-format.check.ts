@@ -4,11 +4,9 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
-  BAR_CANDIDATES,
   BAR_STYLE,
   BAR_STYLES,
   barCells,
-  barStyleLines,
   type BarStyle,
   byteLength,
   detailLines,
@@ -122,11 +120,22 @@ test('fitBytes never splits a multi-byte character', () => {
   assert.ok(!emoji.includes('\uFFFD'))
 })
 
-test('the default bar style is block, with 8 cells (ascii keeps 10)', () => {
-  assert.equal(BAR_STYLE, 'block')
-  assert.equal(barCells('block'), 8)
+test('the default bar style is solid-outline, with 8 cells (ascii keeps 10)', () => {
+  assert.equal(BAR_STYLE, 'solid-outline')
+  assert.equal(barCells(BAR_STYLE), 8)
   assert.equal(barCells('ascii'), 10)
-  assert.equal(progressBar(4, 16), '██░░░░░░')
+  assert.equal(progressBar(4, 16), '■■□□□□□□')
+})
+
+test('the default bar draws ■ and □ for 0, partial, and full', () => {
+  assert.equal(progressBar(0, 16), '□□□□□□□□')
+  assert.equal(progressBar(8, 16), '■■■■□□□□')
+  assert.equal(progressBar(5, 16), '■■■□□□□□')
+  assert.equal(progressBar(16, 16), '■■■■■■■■')
+  assert.equal(progressBar(20, 16), '■■■■■■■■')
+  assert.equal(progressBar(0.1, 16), '■□□□□□□□')
+  assert.equal(progressBar(null, 16), '□□□□□□□□')
+  assert.equal(byteLength(progressBar(8, 16)), 24)
 })
 
 test('progressBar ascii fills in proportion and clamps', () => {
@@ -177,21 +186,36 @@ test('rowLine formats name, hours, bar, and hours left', () => {
 test('rowLine formats a block row with the 8-cell bar', () => {
   const line = rowLine(row({ label: 'BAMPFA', target: 16, logged: 0, remaining: 16 }), 'block')
   assert.equal(line, 'BAMPFA 0/16 ░░░░░░░░ 16 left')
-  assert.equal(rowLine(row({ label: 'BAMPFA', target: 16, logged: 0, remaining: 16 })), line)
+})
+
+test('rowLine uses the default bar when no style is given', () => {
+  const line = rowLine(row({ label: 'BAMPFA', target: 16, logged: 0, remaining: 16 }))
+  assert.equal(line, 'BAMPFA 0/16 □□□□□□□□ 16 left')
+  assert.equal(line, rowLine(row({ label: 'BAMPFA', target: 16, logged: 0, remaining: 16 }), BAR_STYLE))
+  assert.equal(byteLength(line), 'BAMPFA 0/16  16 left'.length + 24)
+  assert.ok(byteLength(line) <= MAX_ITEM_BYTES)
+})
+
+test('a partly filled row line uses ■ and □, and stays within 63 bytes and 63 characters', () => {
+  const line = rowLine(row({ label: 'x'.repeat(80), target: 16, logged: 12.5, remaining: 3.5 }))
+  assert.ok(line.includes('■■■■■■□□'))
+  assert.ok(!line.includes('█') && !line.includes('░'))
+  assert.ok(byteLength(line) <= MAX_ITEM_BYTES)
+  assert.ok(line.length <= MAX_ITEM_BYTES)
 })
 
 test('rowLine shows whole and decimal hours side by side', () => {
   assert.equal(
     rowLine(row({ label: 'Credit Karma', target: 4, logged: 1, remaining: 3 })),
-    'Credit Karma 1/4 ██░░░░░░ 3 left',
+    'Credit Karma 1/4 ■■□□□□□□ 3 left',
   )
   assert.equal(
     rowLine(row({ label: 'CZI', target: 7.36, logged: 0, remaining: 7.36 })),
-    'CZI 0/7.4 ░░░░░░░░ 7.4 left',
+    'CZI 0/7.4 □□□□□□□□ 7.4 left',
   )
   assert.equal(
     rowLine(row({ label: 'Company/Internal', kind: 'planned', target: 1.5, logged: 0.25, remaining: 1.25 })),
-    'Company/Internal 0.3/1.5 █░░░░░░░ 1.3 left',
+    'Company/Internal 0.3/1.5 ■□□□□□□□ 1.3 left',
   )
 })
 
@@ -288,7 +312,7 @@ test('every row in the mock fits in one list item with the default bar', () => {
   for (const r of MOCK_DAY.rows) {
     assert.ok(byteLength(rowLine(r)) <= MAX_ITEM_BYTES, r.label)
   }
-  assert.ok(['ascii', 'block'].includes(BAR_STYLE))
+  assert.equal(BAR_STYLE, 'solid-outline')
 })
 
 test('headerLeft shows weekday, day, and month in capitals', () => {
@@ -435,35 +459,47 @@ test('planLines marks events by answer and sorts by time', () => {
 test('planLines puts a bar line under the hours left on a working day', () => {
   const lines = planLines(MOCK_DAY)
   assert.equal(lines[0], 'Hours left today: 7.7h')
-  assert.equal(lines[1], 'Today 1.3/9 █░░░░░░░')
+  assert.equal(lines[1], 'Today 1.3/9 ■□□□□□□□')
   assert.equal(lines[2], '')
 })
 
 test('planLines shows a partly filled bar for half the planned hours', () => {
   const half = day({ day: { ...MOCK_DAY.day, loggedHours: 4.5, hoursLeft: 4.5 } })
-  assert.equal(planLines(half)[1], 'Today 4.5/9 ████░░░░')
+  assert.equal(planLines(half)[1], 'Today 4.5/9 ■■■■□□□□')
 })
 
 test('planLines shows no bar on a day off', () => {
   const off = planLines(day({ day: { ...MOCK_DAY.day, working: false } }))
   assert.equal(off[0], 'Today off')
   assert.equal(off[1], '')
-  assert.ok(!off.some((l) => l.includes('░') || l.includes('█')))
+  assert.ok(!off.some((l) => l.includes('□') || l.includes('■')))
 })
 
 test('planLines shows no bar when logged or left hours are null', () => {
   for (const over of [{ loggedHours: null }, { hoursLeft: null }, { loggedHours: null, hoursLeft: null }]) {
     const lines = planLines(day({ day: { ...MOCK_DAY.day, ...over } }))
     assert.equal(lines[1], '', JSON.stringify(over))
-    assert.ok(!lines.some((l) => l.includes('░') || l.includes('█')))
+    assert.ok(!lines.some((l) => l.includes('□') || l.includes('■')))
   }
 })
 
 test('todayBarLine skips planned hours of 0 or less, and honors the ascii style', () => {
   assert.equal(todayBarLine({ working: true, loggedHours: 0, hoursLeft: 0 }), null)
   assert.equal(todayBarLine({ working: true, loggedHours: 2, hoursLeft: -3 }), null)
-  assert.equal(todayBarLine({ working: true, loggedHours: 0, hoursLeft: 8 }), 'Today 0/8 ░░░░░░░░')
+  assert.equal(todayBarLine({ working: true, loggedHours: 0, hoursLeft: 8 }), 'Today 0/8 □□□□□□□□')
   assert.equal(todayBarLine({ working: true, loggedHours: 4, hoursLeft: 4 }, 'ascii'), 'Today 4/8 [#####.....]')
+})
+
+test("the Today's Plan bar line uses the default bar and stays within 63 bytes and 900 characters", () => {
+  const full = todayBarLine({ working: true, loggedHours: 12.5, hoursLeft: 87.5 })
+  assert.equal(full, 'Today 12.5/100 ■□□□□□□□')
+  const half = todayBarLine({ working: true, loggedHours: 4.5, hoursLeft: 4.5 })
+  assert.equal(half, 'Today 4.5/9 ■■■■□□□□')
+  const done = todayBarLine({ working: true, loggedHours: 9, hoursLeft: 0 })
+  assert.equal(done, 'Today 9/9 ■■■■■■■■')
+  for (const l of [full, half, done]) {
+    assert.ok(l && byteLength(l) <= MAX_ITEM_BYTES && l.length <= 900, String(l))
+  }
 })
 
 test('planLines counts the bar line against the character limit', () => {
@@ -474,7 +510,7 @@ test('planLines counts the bar line against the character limit', () => {
   for (const limit of [200, 400, 900]) {
     const lines = planLines(day({ day: { ...MOCK_DAY.day, events } }), limit)
     assert.ok(lines.join('\n').length <= limit, `${limit}: ${lines.join('\n').length}`)
-    assert.equal(lines[1], 'Today 1.3/9 █░░░░░░░')
+    assert.equal(lines[1], 'Today 1.3/9 ■□□□□□□□')
     assert.ok(lines.at(-1)?.startsWith('+'))
   }
 })
@@ -557,7 +593,7 @@ test('every bar style keeps one cell for any logged time, and none for a null va
   }
 })
 
-test('every block glyph is 3 bytes, and the candidates have 8 cells', () => {
+test('every block glyph is 3 bytes, and every non-ascii style has 8 cells', () => {
   for (const style of ALL_STYLES) {
     if (style === 'ascii') continue
     const { filled, empty, cells } = BAR_STYLES[style]
@@ -565,7 +601,6 @@ test('every block glyph is 3 bytes, and the candidates have 8 cells', () => {
     assert.equal(byteLength(empty), 3, `${style} empty`)
     assert.equal(cells, 8, `${style} cells`)
   }
-  assert.equal(BAR_CANDIDATES.length, 6)
 })
 
 test('rowLine stays within 63 bytes for every bar style on the worst-case row', () => {
@@ -584,31 +619,8 @@ test('rowLine stays within 63 bytes for every bar style on the worst-case row', 
   }
 })
 
-test('the Bar styles page shows letters A to G with the same 3 of 8 sample', () => {
-  const lines = barStyleLines()
-  const letters = lines.filter((l) => /^[A-G] 3\/8 /.test(l))
-  assert.equal(letters.length, 7)
-  assert.equal(lines[0], 'A 3/8 ███░░░░░')
-  assert.equal(lines[1], 'B 3/8 ■■■□□□□□')
-  assert.equal(lines[6], 'G 3/8 ███□□□□□')
-  assert.equal(lines[7], 'Pick a letter and tell Claude.')
-})
-
-test('the Bar styles page adds the empty and full samples only when they fit', () => {
-  const lines = barStyleLines()
-  assert.deepEqual(lines.slice(-2), ['A 0/8 ░░░░░░░░', 'A 8/8 ████████'])
-  const short = barStyleLines(150)
-  assert.ok(!short.some((l) => l.startsWith('A 0/8')))
-  assert.equal(short.at(-1), 'Pick a letter and tell Claude.')
-})
-
-test('the Bar styles page fits the 900-character page limit with a footer', () => {
-  const footer = ['', 'Updated 6:47a (old) · Press: refresh', 'Coming soon']
-  assert.ok([...barStyleLines(), ...footer].join('\n').length <= 900)
-})
-
 test('the flyout item "Needs reply (10)" fits the 32-byte menu limit', () => {
-  for (const name of ['Needs reply (10)', 'Requests · Teamwork (soon)', 'Refresh hours now', 'Inbox · Slack', 'Bar styles']) {
+  for (const name of ['Needs reply (10)', 'Requests · Teamwork (soon)', 'Refresh hours now', 'Inbox · Slack']) {
     assert.ok(byteLength(name) <= 32, name)
   }
 })
@@ -633,7 +645,7 @@ test('headerRight, footerLeft, and the plan lines drop ".0" from whole hours', (
   assert.equal(footerLeft(whole), 'Today 1h · 8h to go')
   const lines = planLines(whole)
   assert.equal(lines[0], 'Hours left today: 8h')
-  assert.equal(lines[1], 'Today 1/9 █░░░░░░░')
+  assert.equal(lines[1], 'Today 1/9 ■□□□□□□□')
 })
 
 test('detailLines shows whole hours with no ".0" and keeps decimals', () => {
