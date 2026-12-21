@@ -291,20 +291,49 @@ export function replyNotice(data: Pick<DayResponse, 'needsReply' | 'needsReplyCo
   return n > 0 ? `${n} to reply` : null
 }
 
+// The widest left header text, in characters. The left header container
+// is 288 px wide. The text "MON 21 DEC · 2 meetings" has 23 characters
+// and fits on one line. This limit adds a little room above it. The
+// glasses font has no fixed width, so check the limit on the glasses.
+export const HEADER_LEFT_MAX_CHARS = 26
+
 // "MON 21 DEC". Uses data.today. Falls back to the current time in
-// the snapshot's time zone if that date is missing or invalid. When
-// meetings wait for an answer, the text ends with " · 2 to reply".
+// the snapshot's time zone if that date is missing or invalid.
+// A count above 0 adds a part: " · 2 meetings" for meetings that wait
+// for an answer, and " · 3 Teamwork" for Teamwork requests. Both parts
+// together are too wide, so they change to the short forms "2 mtg" and
+// "3 TW". If the text is still wider than HEADER_LEFT_MAX_CHARS, the
+// spaces around the dots go. The last step cuts the text.
 export function headerLeft(
   data: Pick<DayResponse, 'today' | 'timeZone' | 'needsReply' | 'needsReplyCount'>,
   now: Date = new Date(),
+  requestCount = 0,
 ): string {
   const calendar = parseDate(data.today)
   const date = calendar ?? now
   const zone = calendar ? 'UTC' : data.timeZone || 'UTC'
   const p = dateParts(date, zone, { weekday: 'short', day: 'numeric', month: 'short' })
   const text = `${p.weekday} ${p.day} ${p.month}`.toUpperCase()
-  const notice = replyNotice(data)
-  return notice ? `${text} · ${notice}` : text
+  const meetings = needsReplyCountOf(data)
+  const teamwork = Number.isFinite(requestCount) && requestCount > 0 ? Math.floor(requestCount) : 0
+  if (meetings === 0 && teamwork === 0) return text
+  const long: string[] = []
+  const short: string[] = []
+  if (meetings > 0) {
+    long.push(`${meetings} ${meetings === 1 ? 'meeting' : 'meetings'}`)
+    short.push(`${meetings} mtg`)
+  }
+  if (teamwork > 0) {
+    long.push(`${teamwork} Teamwork`)
+    short.push(`${teamwork} TW`)
+  }
+  const candidates = [
+    [text, ...long].join(' · '),
+    [text, ...short].join(' · '),
+    [text, ...short].join('·'),
+  ]
+  const fit = candidates.find((c) => c.length <= HEADER_LEFT_MAX_CHARS)
+  return fit ?? candidates[2].slice(0, HEADER_LEFT_MAX_CHARS - 1) + '…'
 }
 
 // "Week 1.3 / 31.9h"

@@ -28,10 +28,14 @@
 //   - 'dayDetail': one project, one line per day. Press refreshes.
 //   - 'dayPlan': hours left today and today's events. Press refreshes.
 //   - 'needsReply': meetings with no answer yet. Press refreshes.
-// Hours load once at launch, then only on Refresh or a press in a detail
-// view. The inbox keeps its own 60 second poll. The last answer is
+//   - 'requests': Teamwork comments that wait for your answer, as a native
+//     list. Press opens one. Double-press goes back to the dashboard.
+//   - 'requestDetail': one request as a text page. Press refreshes the
+//     list. Double-press goes back to the list.
+// Hours and requests load together at launch and on Refresh. A press in a
+// detail view reloads only that view's data. The inbox keeps its own 60 second poll. The last answer is
 // cached under 'dayCache', so the dashboard draws before the network
-// answers. The glasses font has no right alignment, so each right-hand
+// answers. Requests are cached the same way under 'requestsCache'. The glasses font has no right alignment, so each right-hand
 // text sits in its own container.
 
 import {
@@ -53,10 +57,12 @@ import {
   dismiss,
   fetchDay,
   fetchInbox,
+  fetchTeamworkRequests,
   hasReplyKey,
   markRead,
   pcmToWavBase64,
   replyTo,
+  RequestsError,
   setReplyKey,
   transcribe,
   type SlackMessage,
@@ -77,10 +83,19 @@ import {
   type DayResponse,
   type Freshness,
 } from './day'
+import {
+  normalizeRequests,
+  requestDetailLines,
+  requestListLines,
+  requestsMenuName,
+  requestsTitle,
+  type RequestsResponse,
+} from './requests'
 
 const KEY_STORAGE = 'replyKey'
 const REMOVED_STORAGE = 'removedIds'
 const DAY_CACHE_STORAGE = 'dayCache'
+const REQUESTS_CACHE_STORAGE = 'requestsCache'
 const NOTICE_MS = 3000
 // The dashboard shows the first warning on a third footer line only when
 // the list is this short. With more rows the footer gets a "!" instead.
@@ -94,6 +109,8 @@ type View =
   | 'dayDetail'
   | 'dayPlan'
   | 'needsReply'
+  | 'requests'
+  | 'requestDetail'
   | 'list'
   | 'detail'
   | 'recording'
@@ -130,6 +147,14 @@ let dayIndex = 0 // row the list last reported as highlighted
 let dayDetailId: string | null = null
 let dayNotice = ''
 let dayNoticeTimer: ReturnType<typeof setTimeout> | null = null
+// Teamwork requests state.
+let requestsData: RequestsResponse | null = null
+let requestsFreshness: Freshness = 'loading'
+let requestsError = ''
+let requestsLoading = false
+let requestsIndex = 0 // list item the list last reported as highlighted
+let requestDetailId: string | null = null
+let lastBackAt = 0
 // Describes the page that is on the glasses. When it still matches
 // after new data, only the texts change, and the list keeps its place.
 let renderedSig = ''
@@ -207,7 +232,8 @@ function menuObject(): MenuContainerProperty {
 
 // The flyout on the My day screens. Item names may be 32 UTF-8 bytes
 // at most, and the firmware takes 10 items at most. "Needs reply (N)"
-// appears only when N is above 0, so the menu has 7 or 8 items.
+// appears only when N is above 0, so the menu has 7 or 8 items. The
+// Requests item shows its count once the first load has answered.
 function dayMenuObject(): MenuContainerProperty {
   const replies = dayData ? needsReplyCountOf(dayData) : 0
   const items = [
@@ -220,7 +246,7 @@ function dayMenuObject(): MenuContainerProperty {
   items.push(
     new MenuItemProperty({ itemName: 'Project detail', itemID: MENU.dayDetail }),
     new MenuItemProperty({ itemName: 'Inbox · Slack', itemID: MENU.inbox }),
-    new MenuItemProperty({ itemName: 'Requests · Teamwork (soon)', itemID: MENU.requests }),
+    new MenuItemProperty({ itemName: requestsMenuName(requestsData?.count), itemID: MENU.requests }),
     new MenuItemProperty({ itemName: 'Email (soon)', itemID: MENU.email }),
     new MenuItemProperty({ itemName: 'Close menu', itemID: MENU.closeMenu }),
   )
@@ -327,7 +353,13 @@ function daySignature(): string {
     dayList(),
     dayWarningLine() !== null,
     dayData ? needsReplyCountOf(dayData) : 0,
+    requestsData?.count ?? null,
   ])
+}
+
+// The header text on the left of the dashboard.
+function dayHeaderLeftText(): string {
+  return dayData ? headerLeft(dayData, new Date(), requestsData?.count ?? 0) : ''
 }
 
 function dayPage(): CreateStartUpPageContainer {
@@ -339,7 +371,7 @@ function dayPage(): CreateStartUpPageContainer {
       new TextContainerProperty({
         xPosition: 0, yPosition: 0, width: 288, height: 36,
         containerID: 1, containerName: 'hdrL',
-        content: dayData ? headerLeft(dayData) : '', isEventCapture: 0,
+        content: dayHeaderLeftText(), isEventCapture: 0,
       }),
       new TextContainerProperty({
         xPosition: 288, yPosition: 0, width: 288, height: 36,
@@ -420,6 +452,79 @@ function needsReplyPage(): CreateStartUpPageContainer {
   return dayTextPage([...needsReplyLines(dayData), '', ...dayPageFooter()].join('\n'))
 }
 
+// ---- Teamwork requests pages ----
+
+function requestsFooterRightText(): string {
+  const base = footerRight(
+    {
+      hoursAt: requestsData?.fetchedAt || null,
+      stale: false,
+      timeZone: dayData?.timeZone ?? 'UTC',
+      warnings: [],
+    },
+    { freshness: requestsFreshness },
+  )
+  return requestsData && requestsData.warnings.length > 0 ? `${base} !` : base
+}
+
+// Text that decides the layout of the list. If it is unchanged after new
+// data, the page does not need a rebuild.
+function requestsSignature(): string {
+  return JSON.stringify(requestsData ? [requestsTitle(requestsData), requestListLines(requestsData)] : null)
+}
+
+function requestsPage(data: RequestsResponse): CreateStartUpPageContainer {
+  const lines = requestListLines(data)
+  return new CreateStartUpPageContainer({
+    containerTotalNum: 3,
+    textObject: [
+      new TextContainerProperty({
+        xPosition: 0, yPosition: 0, width: 576, height: 36,
+        containerID: 1, containerName: 'reqHdr',
+        content: requestsTitle(data), isEventCapture: 0,
+      }),
+      new TextContainerProperty({
+        xPosition: 0, yPosition: 252, width: 576, height: 36,
+        containerID: 3, containerName: 'reqFtr',
+        content: requestsFooterRightText(), isEventCapture: 0,
+      }),
+    ],
+    listObject: [
+      new ListContainerProperty({
+        xPosition: 0, yPosition: 38, width: 576, height: 212,
+        containerID: 2, containerName: 'requests',
+        itemContainer: new ListItemContainerProperty({
+          itemCount: lines.length,
+          itemName: lines,
+        }),
+        isEventCapture: 1,
+      }),
+    ],
+    menuObject: dayMenuObject(),
+  })
+}
+
+function requestsEmptyPage(): CreateStartUpPageContainer {
+  if (requestsFreshness === 'loading') return dayTextPage('Loading requests…')
+  return dayTextPage(`No data yet. Press to retry.${requestsError ? `\n\n${requestsError}` : ''}`)
+}
+
+// The bottom lines of the request detail page.
+function requestsPageFooter(): string[] {
+  const lines = [`${requestsFooterRightText()} · Press: refresh`]
+  if (dayNotice) lines.push(dayNotice)
+  return lines
+}
+
+function requestDetailPage(): CreateStartUpPageContainer {
+  const item = requestsData?.items.find((i) => i.id === requestDetailId)
+  if (!requestsData || !item) return requestsEmptyPage()
+  const footer = requestsPageFooter()
+  // The comment gets what the footer leaves of the text limit.
+  const room = MAX_TEXT_CHARS - footer.join('\n').length - 1
+  return dayTextPage([...requestDetailLines(item, room, dayData?.timeZone), ...footer].join('\n'))
+}
+
 function currentPage(): CreateStartUpPageContainer {
   if ((view === 'recording' || view === 'confirm') && current) return voicePage()
   if (view === 'detail' && current) return detailPage(current)
@@ -427,11 +532,18 @@ function currentPage(): CreateStartUpPageContainer {
   if (view === 'dayDetail') return dayDetailPage()
   if (view === 'dayPlan') return dayPlanPage()
   if (view === 'needsReply') return needsReplyPage()
+  if (view === 'requests') return requestsData ? requestsPage(requestsData) : requestsEmptyPage()
+  if (view === 'requestDetail') return requestDetailPage()
   return listPage()
 }
 
 async function renderGlasses(): Promise<boolean> {
-  renderedSig = view === 'day' && dayData ? `day:${daySignature()}` : view
+  renderedSig =
+    view === 'day' && dayData
+      ? `day:${daySignature()}`
+      : view === 'requests' && requestsData
+        ? `requests:${requestsSignature()}`
+        : view
   if (!bridge) return false
   const page = currentPage()
   const rebuild = () =>
@@ -494,7 +606,14 @@ async function updateHeader(): Promise<void> {
 // ---- My day logic ----
 
 function isDayView(): boolean {
-  return view === 'day' || view === 'dayDetail' || view === 'dayPlan' || view === 'needsReply'
+  return (
+    view === 'day' ||
+    view === 'dayDetail' ||
+    view === 'dayPlan' ||
+    view === 'needsReply' ||
+    view === 'requests' ||
+    view === 'requestDetail'
+  )
 }
 
 // Plain text copy of the dashboard for the phone page. It also lets
@@ -502,14 +621,16 @@ function isDayView(): boolean {
 function showDayOnPhone(): void {
   const el = document.getElementById('day-summary')
   if (!el) return
+  const requests = requestsData ? ['', requestsTitle(requestsData), ...requestListLines(requestsData)] : []
   if (!dayData) {
-    el.textContent = dayError || 'No hours loaded yet.'
+    el.textContent = [dayError || 'No hours loaded yet.', ...requests].join('\n')
     return
   }
   el.textContent = [
-    `${headerLeft(dayData)} · ${headerRight(dayData)}`,
+    `${dayHeaderLeftText()} · ${headerRight(dayData)}`,
     ...dayList(),
     dayFooterLeftText() + ' · ' + dayFooterRightText(),
+    ...requests,
   ].join('\n')
 }
 
@@ -521,7 +642,7 @@ async function updateDayTexts(): Promise<boolean> {
     bridge!.textContainerUpgrade(new TextContainerUpgrade({ containerID, containerName, content }))
   try {
     const done = await Promise.all([
-      upgrade(1, 'hdrL', dayData ? headerLeft(dayData) : ''),
+      upgrade(1, 'hdrL', dayHeaderLeftText()),
       upgrade(2, 'hdrR', dayData ? headerRight(dayData) : ''),
       upgrade(4, 'ftrL', dayFooterLeftText()),
       upgrade(5, 'ftrR', dayFooterRightText()),
@@ -532,15 +653,44 @@ async function updateDayTexts(): Promise<boolean> {
   }
 }
 
+// Change the title and footer of the request list in place.
+async function updateRequestsTexts(): Promise<boolean> {
+  if (!bridge || !requestsData) return false
+  const upgrade = (containerID: number, containerName: string, content: string) =>
+    bridge!.textContainerUpgrade(new TextContainerUpgrade({ containerID, containerName, content }))
+  try {
+    const done = await Promise.all([
+      upgrade(1, 'reqHdr', requestsTitle(requestsData)),
+      upgrade(3, 'reqFtr', requestsFooterRightText()),
+    ])
+    return done.every(Boolean)
+  } catch {
+    return false
+  }
+}
+
 // Draw the My day view that is on screen. If only texts changed, update
 // them in place. Otherwise rebuild the page.
-async function renderDay(): Promise<void> {
+async function renderDayNow(): Promise<void> {
   showDayOnPhone()
   if (!isDayView()) return
   if (view === 'day' && dayData && pageCreated && renderedSig === `day:${daySignature()}`) {
     if (await updateDayTexts()) return
   }
+  if (view === 'requests' && requestsData && pageCreated && renderedSig === `requests:${requestsSignature()}`) {
+    if (await updateRequestsTexts()) return
+  }
   await renderGlasses()
+}
+
+// Hours and requests load in parallel, and both draw the page when they
+// finish. The draws run one after the other, so two page rebuilds never
+// overlap.
+let renderChain: Promise<void> = Promise.resolve()
+function renderDay(): Promise<void> {
+  const run = renderChain.then(renderDayNow, renderDayNow)
+  renderChain = run.catch(() => undefined)
+  return run
 }
 
 async function loadDayCache(): Promise<void> {
@@ -593,10 +743,66 @@ async function refreshDay(reason: string): Promise<void> {
   await renderDay()
 }
 
+async function loadRequestsCache(): Promise<void> {
+  let raw = ''
+  try { raw = (await bridge?.getLocalStorage(REQUESTS_CACHE_STORAGE)) || '' } catch { /* ignore */ }
+  if (!raw) {
+    try { raw = window.localStorage.getItem(REQUESTS_CACHE_STORAGE) || '' } catch { /* ignore */ }
+  }
+  if (!raw) return
+  try {
+    const cached = normalizeRequests(JSON.parse(raw))
+    if (cached) requestsData = cached
+  } catch { /* start without a cache */ }
+}
+
+async function persistRequests(): Promise<void> {
+  if (!requestsData) return
+  const json = JSON.stringify(requestsData)
+  try { window.localStorage.setItem(REQUESTS_CACHE_STORAGE, json) } catch { /* ignore */ }
+  await bridge?.setLocalStorage(REQUESTS_CACHE_STORAGE, json).catch(() => undefined)
+}
+
+// Fetch the Teamwork requests. Cached requests stay on screen while the
+// request runs, and stay if it fails. The footer says which one they are.
+async function refreshRequests(reason: string): Promise<void> {
+  if (requestsLoading) return
+  requestsLoading = true
+  requestsFreshness = 'loading'
+  requestsError = ''
+  await renderDay()
+  try {
+    const data = normalizeRequests(await fetchTeamworkRequests())
+    if (!data) throw new RequestsError('offline', 'Requests: unexpected response')
+    requestsData = data
+    requestsFreshness = 'fresh'
+    await persistRequests()
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err)
+    requestsFreshness = err instanceof DayError && err.kind === 'notConfigured' ? 'notConfigured' : 'offline'
+    requestsError = message
+    setStatus(`Requests (${reason}): ${message}`)
+  } finally {
+    requestsLoading = false
+  }
+  if (requestDetailId && !requestsData?.items.some((i) => i.id === requestDetailId)) {
+    // The request is gone from the new data. Go back to the list.
+    requestDetailId = null
+    if (view === 'requestDetail') view = 'requests'
+  }
+  await renderDay()
+}
+
+// Hours and requests load together. One failing does not stop the other.
+async function refreshAll(reason: string): Promise<void> {
+  await Promise.allSettled([refreshDay(reason), refreshRequests(reason)])
+}
+
 async function backToDay(): Promise<void> {
   view = 'day'
   current = null
   dayDetailId = null
+  requestDetailId = null
   showSelectedOnPhone()
   await renderGlasses()
 }
@@ -624,7 +830,34 @@ async function openNeedsReply(): Promise<void> {
   await renderGlasses()
 }
 
-// One-line notice for the "(soon)" menu items. The dashboard footer
+async function openRequests(): Promise<void> {
+  view = 'requests'
+  requestDetailId = null
+  await renderGlasses()
+}
+
+async function openRequestDetail(index: number): Promise<void> {
+  const item = requestsData?.items[index]
+  if (!item) return
+  requestsIndex = index
+  requestDetailId = item.id
+  view = 'requestDetail'
+  // Stop a second copy of the press from refreshing the new page.
+  lastPressAt = Date.now()
+  await renderGlasses()
+}
+
+// A double-press can arrive twice. The second copy must not also leave the list.
+function backToRequests(): void {
+  const now = Date.now()
+  if (now - lastBackAt < 600) return
+  lastBackAt = now
+  view = 'requests'
+  requestDetailId = null
+  void renderGlasses()
+}
+
+// One-line notice for the "(soon)" menu item. The dashboard footer
 // shows it for a moment. Text pages show it on their last line.
 function showNotice(text: string): void {
   dayNotice = text
@@ -850,6 +1083,9 @@ function pressAction(): void {
     // The no-data page is text, so a press lands here.
     lastPressAt = now
     void refreshDay('press')
+  } else if (view === 'requestDetail' || (view === 'requests' && !requestsData)) {
+    lastPressAt = now
+    void refreshRequests('press')
   }
 }
 
@@ -859,6 +1095,10 @@ function doublePressAction(): void {
   } else if (view === 'detail') {
     backAndClear()
   } else if (view === 'dayDetail' || view === 'dayPlan' || view === 'needsReply') {
+    void backToDay()
+  } else if (view === 'requestDetail') {
+    backToRequests()
+  } else if (view === 'requests') {
     void backToDay()
   } else if (view === 'day') {
     // Only the no-data text page gets here. The list sends double-press
@@ -902,7 +1142,7 @@ function onGlassesEvent(event: {
         if (view === 'list' || view === 'detail') void backToDay()
         break
       case MENU.dayRefresh:
-        void refreshDay('menu')
+        void refreshAll('menu')
         break
       case MENU.dayPlan:
         if (isDayView()) void openDayPlan()
@@ -917,6 +1157,8 @@ function onGlassesEvent(event: {
         if (isDayView()) void backToList()
         break
       case MENU.requests:
+        if (isDayView()) void openRequests()
+        break
       case MENU.email:
         if (isDayView()) showNotice('Coming soon')
         break
@@ -943,6 +1185,10 @@ function onGlassesEvent(event: {
       // Remember the highlighted row for the "Project detail" menu item.
       if (typeof index === 'number') dayIndex = index
       if (type === OsEventTypeList.CLICK_EVENT) void openDayDetail(index ?? 0)
+    } else if (view === 'requests') {
+      // Remember the highlighted item. A press opens it.
+      if (typeof index === 'number') requestsIndex = index
+      if (type === OsEventTypeList.CLICK_EVENT) void openRequestDetail(index ?? requestsIndex)
     } else if (type === OsEventTypeList.CLICK_EVENT && view === 'list') {
       void openMessage(index ?? 0)
     }
@@ -1005,7 +1251,7 @@ function wirePhoneUi(): void {
       try { window.localStorage.setItem(KEY_STORAGE, key) } catch { /* ignore */ }
       await bridge?.setLocalStorage(KEY_STORAGE, key).catch(() => undefined)
       ;($('key') as HTMLInputElement).placeholder = 'Key saved — enter to replace'
-      void refreshDay('key saved')
+      void refreshAll('key saved')
       await refresh('key saved')
       setStatus(
         lastPageError
@@ -1015,7 +1261,7 @@ function wirePhoneUi(): void {
     })()
   })
   $('refresh').addEventListener('click', () => void refresh('manual'))
-  $('refresh-day').addEventListener('click', () => void refreshDay('manual'))
+  $('refresh-day').addEventListener('click', () => void refreshAll('manual'))
   $('send').addEventListener('click', () => {
     const box = $('reply') as HTMLTextAreaElement
     const text = box.value.trim()
@@ -1036,9 +1282,10 @@ async function main(): Promise<void> {
   // Draw the dashboard from the last answer first. Fresh hours replace
   // it when the request finishes.
   await loadDayCache()
+  await loadRequestsCache()
   await renderGlasses()
   showDayOnPhone()
-  void refreshDay('load')
+  void refreshAll('load')
   await refresh('load')
   setInterval(() => void refresh('poll'), 60000)
 }
