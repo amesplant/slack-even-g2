@@ -68,8 +68,11 @@ menu choice away.
 **The dashboard.** The top line shows the date on the left, for example
 `MON 21 DEC`, and `Week 1.3 / 31.9h` on the right. A native list shows
 one row per project. Each row has the name, hours logged and planned,
-an 8-cell block bar, and the hours left. Overhead and investment rows use the
-same format. A planned row adds the word `planned` when the line has
+an 8-cell block bar, and the hours left, for example
+`BAMPFA 0/16 ░░░░░░░░ 16 left`. Overhead and investment rows use the
+same format. Every screen shows hours with one decimal at most. Half
+rounds up. A whole number has no `.0`, so 16 shows as `16` and 7.4 stays
+`7.4`. A planned row adds the word `planned` when the line has
 room. A project with no hours yet shows `--`. A row with no target and no
 logged hours is hidden. A row with logged hours above 0 stays. The bottom line shows
 `Today 1.3h · 7.7h to go` on the left and `Updated 6:47a` on the right.
@@ -99,7 +102,7 @@ without opening the menu. `Needs reply (N)` opens a text page with one
 line per meeting, such as `Tue 22 13:00 CZI kickoff`, and the note
 `Reply in Google Calendar`. `Today's plan` marks an unanswered invite
 with `?` and a maybe with `~`. On a working day it also shows a bar
-under the hours left, for example `Today 1.3/9.0 █░░░░░░░`. The planned
+under the hours left, for example `Today 1.3/9 █░░░░░░░`. The planned
 hours are the hours logged today plus the hours left. A day off or a
 missing value shows no bar. The app never sends a reply to Google.
 
