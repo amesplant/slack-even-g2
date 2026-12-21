@@ -5,6 +5,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
   BAR_STYLE,
+  barCells,
   byteLength,
   detailLines,
   fitBytes,
@@ -24,6 +25,7 @@ import {
   replyNotice,
   rowLine,
   rsvpMark,
+  todayBarLine,
   visibleRows,
   warningLine,
   type DayResponse,
@@ -91,23 +93,62 @@ test('fitBytes never splits a multi-byte character', () => {
   assert.ok(!emoji.includes('\uFFFD'))
 })
 
-test('progressBar fills in proportion and clamps', () => {
+test('the default bar style is block, with 8 cells (ascii keeps 10)', () => {
+  assert.equal(BAR_STYLE, 'block')
+  assert.equal(barCells('block'), 8)
+  assert.equal(barCells('ascii'), 10)
+  assert.equal(progressBar(4, 16), '██░░░░░░')
+})
+
+test('progressBar ascii fills in proportion and clamps', () => {
   assert.equal(progressBar(0, 16, 'ascii'), '[..........]')
   assert.equal(progressBar(8, 16, 'ascii'), '[#####.....]')
   assert.equal(progressBar(20, 16, 'ascii'), '[##########]')
-  assert.equal(progressBar(0, 16, 'block'), '░░░░░░░░░░')
-  assert.equal(progressBar(16, 16, 'block'), '██████████')
 })
 
-test('progressBar shows one cell for any logged time, none for null', () => {
+test('progressBar ascii shows one cell for any logged time, none for null', () => {
   assert.equal(progressBar(0.1, 16, 'ascii'), '[#.........]')
   assert.equal(progressBar(null, 16, 'ascii'), '[..........]')
   assert.equal(progressBar(2, null, 'ascii'), '[..........]')
 })
 
+test('progressBar block shows empty, partial, and full bars', () => {
+  assert.equal(progressBar(0, 16, 'block'), '░░░░░░░░')
+  assert.equal(progressBar(8, 16, 'block'), '████░░░░')
+  assert.equal(progressBar(5, 16, 'block'), '███░░░░░')
+  assert.equal(progressBar(16, 16, 'block'), '████████')
+})
+
+test('progressBar block clamps a logged value above the target', () => {
+  assert.equal(progressBar(20, 16, 'block'), '████████')
+  assert.equal(progressBar(5.5, 4, 'block'), '████████')
+})
+
+test('progressBar block shows one cell for any logged time', () => {
+  assert.equal(progressBar(0.1, 16, 'block'), '█░░░░░░░')
+  assert.equal(progressBar(0.25, 1.5, 'block'), '█░░░░░░░')
+})
+
+test('progressBar block shows an empty bar for a null or missing target', () => {
+  assert.equal(progressBar(null, 16, 'block'), '░░░░░░░░')
+  assert.equal(progressBar(2, null, 'block'), '░░░░░░░░')
+  assert.equal(progressBar(2, 0, 'block'), '░░░░░░░░')
+})
+
+test('a block bar is 24 bytes and an ascii bar is 12 bytes', () => {
+  assert.equal(byteLength(progressBar(8, 16, 'block')), 24)
+  assert.equal(byteLength(progressBar(8, 16, 'ascii')), 12)
+})
+
 test('rowLine formats name, hours, bar, and hours left', () => {
   const line = rowLine(row({ label: 'BAMPFA', target: 16, logged: 0, remaining: 16 }), 'ascii')
   assert.equal(line, 'BAMPFA 0.0/16.0 [..........] 16.0 left')
+})
+
+test('rowLine formats a block row with the 8-cell bar', () => {
+  const line = rowLine(row({ label: 'BAMPFA', target: 16, logged: 0, remaining: 16 }), 'block')
+  assert.equal(line, 'BAMPFA 0.0/16.0 ░░░░░░░░ 16.0 left')
+  assert.equal(rowLine(row({ label: 'BAMPFA', target: 16, logged: 0, remaining: 16 })), line)
 })
 
 test('rowLine shows -- when logged is null', () => {
@@ -144,8 +185,39 @@ test('rowLine never passes 63 bytes, in either bar style', () => {
 
 test('rowLine keeps the numbers when it cuts a long label', () => {
   const line = rowLine(row({ label: 'x'.repeat(80), target: 16, logged: 12.5, remaining: 3.5 }), 'block')
-  assert.ok(line.endsWith(' 12.5/16.0 ████████░░ 3.5 left'))
+  assert.ok(line.endsWith(' 12.5/16.0 ██████░░ 3.5 left'))
   assert.ok(line.includes('…'))
+})
+
+test('rowLine worst case: a long label, a 16.0 target, and "over" text fit in 63 bytes', () => {
+  const line = rowLine(row({ label: 'CZI (3 projects)', target: 16, logged: 20, remaining: -4 }), 'block')
+  assert.ok(byteLength(line) <= MAX_ITEM_BYTES, String(byteLength(line)))
+  assert.equal(line, 'CZI (3 projects) 20.0/16.0 ████████ 4.0 over')
+})
+
+test('rowLine cuts the label to 6 characters before it drops the left text', () => {
+  // The numbers and bar take 47 bytes, so a 55-byte limit leaves 8 for the label.
+  const r = row({ label: 'Credit Karma', target: 100, logged: 120, remaining: -20 })
+  const line = rowLine(r, 'block', 55)
+  assert.equal(line, 'Credi… 120.0/100.0 ████████ 20.0 over')
+  assert.ok(byteLength(line) <= 55)
+})
+
+test('rowLine drops the left text before it cuts the label below 6 characters', () => {
+  // One byte less leaves 7 bytes for the label. The line drops "over" and keeps the label.
+  const r = row({ label: 'Credit Karma', target: 100, logged: 120, remaining: -20 })
+  const line = rowLine(r, 'block', 54)
+  assert.equal(line, 'Credit Karma 120.0/100.0 ████████')
+  assert.ok(byteLength(line) <= 54)
+})
+
+test('rowLine never passes a small byte limit, with any label', () => {
+  for (const maxBytes of [30, 36, 40, 46, 52]) {
+    for (const label of ['CZI (3 projects)', 'プロジェクト名前が長い案件', 'x'.repeat(80)]) {
+      const line = rowLine(row({ label, target: 16, logged: 20, remaining: -4 }), 'block', maxBytes)
+      assert.ok(byteLength(line) <= maxBytes, `${maxBytes} ${label}: ${byteLength(line)}`)
+    }
+  }
 })
 
 test('every row in the mock fits in one list item with the default bar', () => {
@@ -294,6 +366,53 @@ test('planLines marks events by answer and sorts by time', () => {
   assert.ok(lines.includes('~ 13:00 Credit Karma check-in'))
   assert.ok(lines.includes('? 15:00 Brand workshop'))
   assert.ok(lines.indexOf('09:30 Team sync') < lines.indexOf('? 15:00 Brand workshop'))
+})
+
+test('planLines puts a bar line under the hours left on a working day', () => {
+  const lines = planLines(MOCK_DAY)
+  assert.equal(lines[0], 'Hours left today: 7.7h')
+  assert.equal(lines[1], 'Today 1.3/9.0 █░░░░░░░')
+  assert.equal(lines[2], '')
+})
+
+test('planLines shows a partly filled bar for half the planned hours', () => {
+  const half = day({ day: { ...MOCK_DAY.day, loggedHours: 4.5, hoursLeft: 4.5 } })
+  assert.equal(planLines(half)[1], 'Today 4.5/9.0 ████░░░░')
+})
+
+test('planLines shows no bar on a day off', () => {
+  const off = planLines(day({ day: { ...MOCK_DAY.day, working: false } }))
+  assert.equal(off[0], 'Today off')
+  assert.equal(off[1], '')
+  assert.ok(!off.some((l) => l.includes('░') || l.includes('█')))
+})
+
+test('planLines shows no bar when logged or left hours are null', () => {
+  for (const over of [{ loggedHours: null }, { hoursLeft: null }, { loggedHours: null, hoursLeft: null }]) {
+    const lines = planLines(day({ day: { ...MOCK_DAY.day, ...over } }))
+    assert.equal(lines[1], '', JSON.stringify(over))
+    assert.ok(!lines.some((l) => l.includes('░') || l.includes('█')))
+  }
+})
+
+test('todayBarLine skips planned hours of 0 or less, and honors the ascii style', () => {
+  assert.equal(todayBarLine({ working: true, loggedHours: 0, hoursLeft: 0 }), null)
+  assert.equal(todayBarLine({ working: true, loggedHours: 2, hoursLeft: -3 }), null)
+  assert.equal(todayBarLine({ working: true, loggedHours: 0, hoursLeft: 8 }), 'Today 0.0/8.0 ░░░░░░░░')
+  assert.equal(todayBarLine({ working: true, loggedHours: 4, hoursLeft: 4 }, 'ascii'), 'Today 4.0/8.0 [#####.....]')
+})
+
+test('planLines counts the bar line against the character limit', () => {
+  const events = Array.from({ length: 60 }, (_, i) => ({
+    date: '2026-12-21', start: `${String(8 + Math.floor(i / 6)).padStart(2, '0')}:${String((i % 6) * 10).padStart(2, '0')}`,
+    end: '', title: `Meeting number ${i} with a long title`, category: '',
+  }))
+  for (const limit of [200, 400, 900]) {
+    const lines = planLines(day({ day: { ...MOCK_DAY.day, events } }), limit)
+    assert.ok(lines.join('\n').length <= limit, `${limit}: ${lines.join('\n').length}`)
+    assert.equal(lines[1], 'Today 1.3/9.0 █░░░░░░░')
+    assert.ok(lines.at(-1)?.startsWith('+'))
+  }
 })
 
 test('planLines reads ISO times in the snapshot time zone', () => {
