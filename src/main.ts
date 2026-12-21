@@ -28,6 +28,7 @@
 //   - 'dayDetail': one project, one line per day. Press refreshes.
 //   - 'dayPlan': hours left today and today's events. Press refreshes.
 //   - 'needsReply': meetings with no answer yet. Press refreshes.
+//   - 'barStyles': temporary page that shows the candidate progress bars.
 // Hours load once at launch, then only on Refresh or a press in a detail
 // view. The inbox keeps its own 60 second poll. The last answer is
 // cached under 'dayCache', so the dashboard draws before the network
@@ -62,6 +63,7 @@ import {
   type SlackMessage,
 } from './api'
 import {
+  barStyleLines,
   detailLines,
   footerLeft,
   footerRight,
@@ -94,6 +96,7 @@ type View =
   | 'dayDetail'
   | 'dayPlan'
   | 'needsReply'
+  | 'barStyles'
   | 'list'
   | 'detail'
   | 'recording'
@@ -190,6 +193,7 @@ const MENU = {
   email: 16,
   closeMenu: 17,
   needsReply: 18,
+  barStyles: 19,
 }
 
 function menuObject(): MenuContainerProperty {
@@ -207,7 +211,8 @@ function menuObject(): MenuContainerProperty {
 
 // The flyout on the My day screens. Item names may be 32 UTF-8 bytes
 // at most, and the firmware takes 10 items at most. "Needs reply (N)"
-// appears only when N is above 0, so the menu has 7 or 8 items.
+// appears only when N is above 0, so the menu has 8 or 9 items.
+// "Bar styles" is temporary. Remove it when the bar style is chosen.
 function dayMenuObject(): MenuContainerProperty {
   const replies = dayData ? needsReplyCountOf(dayData) : 0
   const items = [
@@ -222,6 +227,7 @@ function dayMenuObject(): MenuContainerProperty {
     new MenuItemProperty({ itemName: 'Inbox · Slack', itemID: MENU.inbox }),
     new MenuItemProperty({ itemName: 'Requests · Teamwork (soon)', itemID: MENU.requests }),
     new MenuItemProperty({ itemName: 'Email (soon)', itemID: MENU.email }),
+    new MenuItemProperty({ itemName: 'Bar styles', itemID: MENU.barStyles }),
     new MenuItemProperty({ itemName: 'Close menu', itemID: MENU.closeMenu }),
   )
   return new MenuContainerProperty({ menuItems: items })
@@ -420,6 +426,11 @@ function needsReplyPage(): CreateStartUpPageContainer {
   return dayTextPage([...needsReplyLines(dayData), '', ...dayPageFooter()].join('\n'))
 }
 
+// The temporary Bar styles page. It needs no hours data.
+function barStylesPage(): CreateStartUpPageContainer {
+  return dayTextPage(barStyleLines().join('\n'))
+}
+
 function currentPage(): CreateStartUpPageContainer {
   if ((view === 'recording' || view === 'confirm') && current) return voicePage()
   if (view === 'detail' && current) return detailPage(current)
@@ -427,6 +438,7 @@ function currentPage(): CreateStartUpPageContainer {
   if (view === 'dayDetail') return dayDetailPage()
   if (view === 'dayPlan') return dayPlanPage()
   if (view === 'needsReply') return needsReplyPage()
+  if (view === 'barStyles') return barStylesPage()
   return listPage()
 }
 
@@ -494,7 +506,9 @@ async function updateHeader(): Promise<void> {
 // ---- My day logic ----
 
 function isDayView(): boolean {
-  return view === 'day' || view === 'dayDetail' || view === 'dayPlan' || view === 'needsReply'
+  return (
+    view === 'day' || view === 'dayDetail' || view === 'dayPlan' || view === 'needsReply' || view === 'barStyles'
+  )
 }
 
 // Plain text copy of the dashboard for the phone page. It also lets
@@ -621,6 +635,11 @@ async function openDayPlan(): Promise<void> {
 
 async function openNeedsReply(): Promise<void> {
   view = 'needsReply'
+  await renderGlasses()
+}
+
+async function openBarStyles(): Promise<void> {
+  view = 'barStyles'
   await renderGlasses()
 }
 
@@ -858,7 +877,9 @@ function doublePressAction(): void {
     void cancelVoiceReply('Voice reply cancelled')
   } else if (view === 'detail') {
     backAndClear()
-  } else if (view === 'dayDetail' || view === 'dayPlan' || view === 'needsReply') {
+  } else if (
+    view === 'dayDetail' || view === 'dayPlan' || view === 'needsReply' || view === 'barStyles'
+  ) {
     void backToDay()
   } else if (view === 'day') {
     // Only the no-data text page gets here. The list sends double-press
@@ -909,6 +930,9 @@ function onGlassesEvent(event: {
         break
       case MENU.needsReply:
         if (isDayView()) void openNeedsReply()
+        break
+      case MENU.barStyles:
+        if (isDayView()) void openBarStyles()
         break
       case MENU.dayDetail:
         if (isDayView()) void openDayDetail(dayIndex)
