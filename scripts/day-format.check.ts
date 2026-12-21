@@ -4,8 +4,12 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
+  BAR_CANDIDATES,
   BAR_STYLE,
+  BAR_STYLES,
   barCells,
+  barStyleLines,
+  type BarStyle,
   byteLength,
   detailLines,
   fitBytes,
@@ -522,8 +526,89 @@ test('needsReplyLines counts meetings that do not fit', () => {
   assert.equal(lines.at(-1), 'Reply in Google Calendar')
 })
 
+const ALL_STYLES = Object.keys(BAR_STYLES) as BarStyle[]
+
+test('every bar style gives the right filled and empty counts for 0, partial, and full', () => {
+  for (const style of ALL_STYLES) {
+    const { filled, empty, cells, framed } = BAR_STYLES[style]
+    const cut = (bar: string) => (framed ? bar.slice(1, -1) : bar)
+    const count = (bar: string, glyph: string) => cut(bar).split(glyph).length - 1
+    const cases: [number, number][] = [
+      [0, 0],
+      [Math.round(cells / 2), 8],
+      [cells, 16],
+    ]
+    for (const [want, target] of cases) {
+      const bar = progressBar((want / cells) * target, target, style)
+      assert.equal(count(bar, filled), want, `${style} filled at ${want}`)
+      assert.equal(count(bar, empty), cells - want, `${style} empty at ${want}`)
+    }
+    assert.equal(barCells(style), cells)
+  }
+})
+
+test('every bar style keeps one cell for any logged time, and none for a null value', () => {
+  for (const style of ALL_STYLES) {
+    const { filled, empty, cells } = BAR_STYLES[style]
+    const one = progressBar(0.1, 16, style).split(filled).length - 1
+    assert.equal(one, 1, `${style} shows one cell`)
+    const none = progressBar(null, 16, style).split(empty).length - 1
+    assert.equal(none, cells, `${style} shows no filled cell`)
+  }
+})
+
+test('every block glyph is 3 bytes, and the candidates have 8 cells', () => {
+  for (const style of ALL_STYLES) {
+    if (style === 'ascii') continue
+    const { filled, empty, cells } = BAR_STYLES[style]
+    assert.equal(byteLength(filled), 3, `${style} filled`)
+    assert.equal(byteLength(empty), 3, `${style} empty`)
+    assert.equal(cells, 8, `${style} cells`)
+  }
+  assert.equal(BAR_CANDIDATES.length, 6)
+})
+
+test('rowLine stays within 63 bytes for every bar style on the worst-case row', () => {
+  const labels = ['CZI (3 projects)', 'x'.repeat(80), 'プロジェクト名前が長い案件']
+  const worst = [
+    { target: 100.5, logged: 120.5, remaining: -20.5 },
+    { target: 16, logged: 12.5, remaining: 3.5 },
+  ]
+  for (const style of ALL_STYLES) {
+    for (const label of labels) {
+      for (const hours of worst) {
+        const line = rowLine(row({ label, ...hours }), style)
+        assert.ok(byteLength(line) <= MAX_ITEM_BYTES, `${style} ${label}: ${byteLength(line)} bytes`)
+      }
+    }
+  }
+})
+
+test('the Bar styles page shows letters A to G with the same 3 of 8 sample', () => {
+  const lines = barStyleLines()
+  const letters = lines.filter((l) => /^[A-G] 3\/8 /.test(l))
+  assert.equal(letters.length, 7)
+  assert.equal(lines[0], 'A 3/8 ███░░░░░')
+  assert.equal(lines[1], 'B 3/8 ■■■□□□□□')
+  assert.equal(lines[6], 'G 3/8 ███□□□□□')
+  assert.equal(lines[7], 'Pick a letter and tell Claude.')
+})
+
+test('the Bar styles page adds the empty and full samples only when they fit', () => {
+  const lines = barStyleLines()
+  assert.deepEqual(lines.slice(-2), ['A 0/8 ░░░░░░░░', 'A 8/8 ████████'])
+  const short = barStyleLines(150)
+  assert.ok(!short.some((l) => l.startsWith('A 0/8')))
+  assert.equal(short.at(-1), 'Pick a letter and tell Claude.')
+})
+
+test('the Bar styles page fits the 900-character page limit with a footer', () => {
+  const footer = ['', 'Updated 6:47a (old) · Press: refresh', 'Coming soon']
+  assert.ok([...barStyleLines(), ...footer].join('\n').length <= 900)
+})
+
 test('the flyout item "Needs reply (10)" fits the 32-byte menu limit', () => {
-  for (const name of ['Needs reply (10)', 'Requests · Teamwork (soon)', 'Refresh hours now', 'Inbox · Slack']) {
+  for (const name of ['Needs reply (10)', 'Requests · Teamwork (soon)', 'Refresh hours now', 'Inbox · Slack', 'Bar styles']) {
     assert.ok(byteLength(name) <= 32, name)
   }
 })

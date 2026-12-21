@@ -90,9 +90,9 @@ when that day has logged hours above 0. A leave day shows `leave`.
 
 **The flyout menu.** The items are `Refresh hours now`, `Today's plan`,
 `Needs reply (N)`, `Project detail`, `Inbox · Slack`,
-`Requests · Teamwork (soon)`, `Email (soon)`, and `Close menu`.
-`Needs reply (N)` appears only when N is above 0, so the menu has 7 or 8
-items. The firmware allows 10, and each name may use 32 bytes. The two
+`Requests · Teamwork (soon)`, `Email (soon)`, `Bar styles`, and
+`Close menu`. `Needs reply (N)` appears only when N is above 0, so the
+menu has 8 or 9 items. The firmware allows 10, and each name may use 32 bytes. The two
 `(soon)` items show `Coming soon` for three seconds and do nothing else.
 The inbox menu has a new `My day` item that returns here.
 
@@ -163,6 +163,10 @@ row drops the `left` or `over` text. If the glasses show gaps in the bar,
 set `BAR_STYLE` to `'ascii'`. That style draws `[###.......]` with 10
 cells and works in any font. The simulator draws `█` but drops `░`, so
 the empty cells are blank there.
+
+**Bar styles page (temporary).** The `Bar styles` flyout item shows seven
+bars, letters A to G, so you can see which glyphs the glasses draw. Pick
+a letter, then set `BAR_STYLE` in `src/day.ts` to that style's name. The page goes away once you pick.
 
 **Not verified on hardware.** Whether the font has `░` and `█`. The
 block bar is now the default, so this is the first thing to check. How

@@ -78,21 +78,61 @@ export interface DayResponse {
 // in UTF-8 bytes, so a glyph such as ░ counts as three bytes.
 export const MAX_ITEM_BYTES = 63
 
-// Progress bar look. Change this one value to switch styles.
-//   'block': ███░░░░░  filled and empty cells, 8 cells wide
+// Progress bar look. Change BAR_STYLE to switch styles. It takes any name
+// in BAR_STYLES below.
+//   'block': ███░░░░░  the default, 8 cells wide
 //   'ascii': [###.......]  safe in any font, 10 cells wide
-// The default is 'block'. The glasses firmware drops any glyph that its
-// font lacks, and the docs do not say whether █ and ░ exist. If the
-// glasses show gaps or blanks in the bar, set BAR_STYLE to 'ascii'.
-export type BarStyle = 'ascii' | 'block'
+// The glasses firmware drops any glyph that its font lacks, and the docs
+// do not say which glyphs exist. If the glasses show gaps or blanks in
+// the bar, set BAR_STYLE to 'ascii'. The temporary Bar styles page shows
+// the candidates on the glasses.
+export type BarStyle =
+  | 'ascii'
+  | 'block'
+  | 'solid-outline'
+  | 'parallelogram'
+  | 'tall'
+  | 'block-shade'
+  | 'dark-shade'
+  | 'block-outline'
+
 export const BAR_STYLE: BarStyle = 'block'
 
-// Cells in the bar, by style. Each block glyph is 3 bytes, so 8 cells
-// take 24 bytes. That leaves room for the label inside the 63 bytes.
-const BAR_CELLS: Record<BarStyle, number> = { ascii: 10, block: 8 }
+// One bar style. A bar is `cells` cells wide. Filled cells use `filled`
+// and the rest use `empty`. A framed bar adds "[" and "]" around the cells.
+export interface BarGlyphs {
+  filled: string
+  empty: string
+  cells: number
+  framed: boolean
+}
+
+// Each block glyph is 3 bytes, so 8 cells take 24 bytes. That leaves room
+// for the label inside the 63 bytes of a list item.
+export const BAR_STYLES: Record<BarStyle, BarGlyphs> = {
+  ascii: { filled: '#', empty: '.', cells: 10, framed: true },
+  block: { filled: '█', empty: '░', cells: 8, framed: false },
+  'solid-outline': { filled: '■', empty: '□', cells: 8, framed: false },
+  parallelogram: { filled: '▰', empty: '▱', cells: 8, framed: false },
+  tall: { filled: '▮', empty: '▯', cells: 8, framed: false },
+  'block-shade': { filled: '█', empty: '▒', cells: 8, framed: false },
+  'dark-shade': { filled: '▓', empty: '░', cells: 8, framed: false },
+  'block-outline': { filled: '█', empty: '□', cells: 8, framed: false },
+}
+
+// The styles on the Bar styles page after the current one, in page order.
+// Letter B is the first, letter C is the second, and so on.
+export const BAR_CANDIDATES: BarStyle[] = [
+  'solid-outline',
+  'parallelogram',
+  'tall',
+  'block-shade',
+  'dark-shade',
+  'block-outline',
+]
 
 export function barCells(style: BarStyle): number {
-  return BAR_CELLS[style]
+  return BAR_STYLES[style].cells
 }
 
 // Checks that a server or cache value has the shape the helpers need.
@@ -170,8 +210,9 @@ export function progressBar(
   // Any logged time shows at least one cell.
   if (filled === 0 && logged !== null && logged > 0 && target !== null && target > 0) filled = 1
   const empty = cells - filled
-  if (style === 'block') return '█'.repeat(filled) + '░'.repeat(empty)
-  return '[' + '#'.repeat(filled) + '.'.repeat(empty) + ']'
+  const glyphs = BAR_STYLES[style]
+  const body = glyphs.filled.repeat(filled) + glyphs.empty.repeat(empty)
+  return glyphs.framed ? `[${body}]` : body
 }
 
 // Hours left on a row. The server value wins. Without it, target minus logged.
@@ -451,6 +492,21 @@ export function planLines(
   }
   if (shown < events.length) lines.push(`+${events.length - shown} more`)
   return lines
+}
+
+// The temporary Bar styles page. Letter A is the current style. Letters
+// B to G are the candidates in BAR_CANDIDATES order. Every line shows the
+// same sample, 3 of 8, so the styles compare fairly. Two more lines show
+// letter A empty and full, but only when they fit in maxChars.
+export function barStyleLines(maxChars = 900): string[] {
+  const styles: BarStyle[] = [BAR_STYLE, ...BAR_CANDIDATES]
+  const lines = styles.map(
+    (style, i) => `${String.fromCharCode(65 + i)} 3/8 ${progressBar(3, 8, style)}`,
+  )
+  lines.push('Pick a letter and tell Claude.')
+  const extra = [`A 0/8 ${progressBar(0, 8, BAR_STYLE)}`, `A 8/8 ${progressBar(8, 8, BAR_STYLE)}`]
+  const withExtra = [...lines, '', ...extra]
+  return withExtra.join('\n').length <= maxChars ? withExtra : lines
 }
 
 // The text page for meetings with no answer. Each line is
