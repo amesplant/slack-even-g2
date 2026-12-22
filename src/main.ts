@@ -36,6 +36,12 @@
 //   Reply by voice to a request: the same recording and transcription as
 //   the Slack reply. The confirm page shows the text. Press posts it as a
 //   Teamwork comment through the server. Double-press cancels.
+//
+// Every text page that shows directions ends the same way: the body, a
+// blank line, a rule line of hyphens, then one direction on each line.
+// A status line, such as "Updated 6:47a", sits above the rule. The page
+// builders cut only the body. They never cut the rule or the directions.
+// src/directions.ts holds the rule and the helpers.
 // Hours and requests load together at launch and on Refresh. A press in a
 // detail view reloads only that view's data. The inbox keeps its own 60 second poll. The last answer is
 // cached under 'dayCache', so the dashboard draws before the network
@@ -104,8 +110,9 @@ import {
   type RequestsResponse,
   type TeamworkRequest,
 } from './requests'
+import { directionsFooter, pageWithDirections } from './directions'
 import { filterRecent } from './slackAge'
-import { detailHeader, listLine, tidyText } from './slackText'
+import { listLine, recordingText, slackConfirmText, slackDetailText } from './slackText'
 
 const KEY_STORAGE = 'replyKey'
 const REMOVED_STORAGE = 'removedIds'
@@ -306,12 +313,8 @@ function listPage(): CreateStartUpPageContainer {
 }
 
 function detailPage(msg: SlackMessage): CreateStartUpPageContainer {
-  const note = detailNote ? `${detailNote}\n\n` : ''
-  const head = `${detailHeader(msg)}\n\n`
-  const foot = '\n\nPress: mark read · Double-press: back and clear · Menu: voice reply / dismiss'
-  // The tidy message gets what the note, the header, and the footer leave of the page limit.
-  const room = MAX_TEXT_CHARS - note.length - head.length - foot.length
-  const body = `${note}${head}${clip(tidyText(msg.text) || '(no text)', room)}${foot}`
+  // The tidy message gets what the note, the header, and the directions leave of the page limit.
+  const body = slackDetailText(msg, detailNote, MAX_TEXT_CHARS)
   return new CreateStartUpPageContainer({
     containerTotalNum: 1,
     textObject: [
@@ -330,10 +333,10 @@ function voicePage(): CreateStartUpPageContainer {
   const target = replyTarget
   const body =
     view === 'recording'
-      ? truncate('● Recording… speak now.\n\nPress: stop and transcribe · Double-press: cancel', MAX_TEXT_CHARS)
+      ? recordingText(MAX_TEXT_CHARS)
       : target.kind === 'teamwork'
         ? teamworkConfirmText(target.item, transcript)
-        : truncate(`Send this reply?\n\n“${transcript}”\n\nPress: send · Double-press: cancel`, MAX_TEXT_CHARS)
+        : slackConfirmText(transcript, MAX_TEXT_CHARS)
   return new CreateStartUpPageContainer({
     containerTotalNum: 1,
     textObject: [
@@ -456,27 +459,42 @@ function dayEmptyPage(): CreateStartUpPageContainer {
   )
 }
 
-// The bottom lines of every My day text page. Double-press always goes back.
-function dayPageFooter(): string[] {
-  const lines = [`${dayFooterRightText()} · Press: refresh`]
+// The direction of every My day text page. Double-press always goes back,
+// so the page does not list it.
+const DAY_PAGE_DIRECTIONS = ['Press: refresh']
+
+// The status lines above the rule: the update time, and a notice when there is one.
+function dayPageStatus(): string[] {
+  const lines = [dayFooterRightText()]
   if (dayNotice) lines.push(dayNotice)
   return lines
+}
+
+// The characters that a My day body may use. The status lines, the rule,
+// and the directions keep the rest of the page limit.
+function dayBodyRoom(): number {
+  return MAX_TEXT_CHARS - directionsFooter(DAY_PAGE_DIRECTIONS, dayPageStatus()).length
+}
+
+// A My day text page: the body, then the status lines, the rule, and the directions.
+function dayPageText(body: string): string {
+  return pageWithDirections(body, DAY_PAGE_DIRECTIONS, MAX_TEXT_CHARS, dayPageStatus())
 }
 
 function dayDetailPage(): CreateStartUpPageContainer {
   const row = dayData?.rows.find((r) => r.id === dayDetailId)
   if (!dayData || !row) return dayEmptyPage()
-  return dayTextPage([...detailLines(row, dayData), ...dayPageFooter()].join('\n'))
+  return dayTextPage(dayPageText(detailLines(row, dayData).join('\n')))
 }
 
 function dayPlanPage(): CreateStartUpPageContainer {
   if (!dayData) return dayEmptyPage()
-  return dayTextPage([...planLines(dayData), '', ...dayPageFooter()].join('\n'))
+  return dayTextPage(dayPageText(planLines(dayData, dayBodyRoom()).join('\n')))
 }
 
 function needsReplyPage(): CreateStartUpPageContainer {
   if (!dayData) return dayEmptyPage()
-  return dayTextPage([...needsReplyLines(dayData), '', ...dayPageFooter()].join('\n'))
+  return dayTextPage(dayPageText(needsReplyLines(dayData, dayBodyRoom()).join('\n')))
 }
 
 // ---- Teamwork requests pages ----
@@ -542,9 +560,10 @@ function requestsEmptyPage(): CreateStartUpPageContainer {
   return dayTextPage(`No data yet. Press to retry.${requestsError ? `\n\n${requestsError}` : ''}`)
 }
 
-// The bottom lines of the request detail page.
-function requestsPageFooter(): string[] {
-  const lines = [`${requestsFooterRightText()} · Press: refresh`]
+// The status lines of the request detail page, above the rule: the update
+// time, and a notice when there is one.
+function requestsPageStatus(): string[] {
+  const lines = [requestsFooterRightText()]
   if (dayNotice) lines.push(dayNotice)
   return lines
 }
@@ -555,12 +574,11 @@ const REQUEST_PAGE_MAX_CHARS = 900
 function requestDetailPage(): CreateStartUpPageContainer {
   const item = requestsData?.items.find((i) => i.id === requestDetailId)
   if (!requestsData || !item) return requestsEmptyPage()
-  const footer = requestsPageFooter()
   const note = detailNote ? `${detailNote}\n\n` : ''
-  // The comment gets what the note and the footer leave of the page limit.
-  const room = REQUEST_PAGE_MAX_CHARS - note.length - footer.join('\n').length - 1
+  // The comment gets what the note, the status lines, the rule, and the directions leave of the page limit.
+  const room = REQUEST_PAGE_MAX_CHARS - note.length
   return dayTextPage(
-    note + [...requestDetailLines(item, room, dayData?.timeZone), ...footer].join('\n'),
+    note + requestDetailLines(item, room, dayData?.timeZone, requestsPageStatus()).join('\n'),
     requestMenuObject(),
   )
 }
