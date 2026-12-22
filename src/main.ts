@@ -105,6 +105,7 @@ import {
   type TeamworkRequest,
 } from './requests'
 import { filterRecent } from './slackAge'
+import { detailHeader, listLine, tidyText } from './slackText'
 
 const KEY_STORAGE = 'replyKey'
 const REMOVED_STORAGE = 'removedIds'
@@ -115,7 +116,6 @@ const NOTICE_MS = 3000
 // the list is this short. With more rows the footer gets a "!" instead.
 const MAX_ROWS_FOR_WARNING_LINE = 6
 const MAX_LIST_ITEMS = 20 // firmware list limit
-const MAX_ITEM_BYTES = 63 // firmware list item limit (bytes, per simulator changelog)
 const MAX_TEXT_CHARS = 950 // create/rebuild text content limit is 1000
 
 type View =
@@ -201,15 +201,6 @@ function truncate(text: string, max: number): string {
 // Like truncate, but it keeps line breaks. The My day text pages need them.
 function clip(text: string, max: number): string {
   return text.length <= max ? text : text.slice(0, max - 1) + '…'
-}
-
-function listItemName(msg: SlackMessage): string {
-  const flat = `${kindLabel(msg.kind)} · ${msg.author}: ${msg.text}`.replace(/\s+/g, ' ').trim()
-  const enc = new TextEncoder()
-  if (enc.encode(flat).length <= MAX_ITEM_BYTES) return flat
-  let out = flat
-  while (enc.encode(out + '…').length > MAX_ITEM_BYTES) out = out.slice(0, -1)
-  return out + '…'
 }
 
 function headerText(): string {
@@ -305,7 +296,7 @@ function listPage(): CreateStartUpPageContainer {
         containerID: 2, containerName: 'inbox',
         itemContainer: new ListItemContainerProperty({
           itemCount: Math.max(items.length, 1),
-          itemName: items.length ? items.map(listItemName) : [allTooOld ? 'Nothing in the last day.' : '(inbox empty)'],
+          itemName: items.length ? items.map((m) => listLine(m)) : [allTooOld ? 'Nothing in the last day.' : '(inbox empty)'],
         }),
         isEventCapture: 1,
       }),
@@ -316,11 +307,11 @@ function listPage(): CreateStartUpPageContainer {
 
 function detailPage(msg: SlackMessage): CreateStartUpPageContainer {
   const note = detailNote ? `${detailNote}\n\n` : ''
-  const body = truncate(
-    `${note}${kindLabel(msg.kind)} · ${msg.author} · ${msg.channel} · ${msg.time}\n\n${msg.text}\n\n` +
-      'Press: mark read · Double-press: back and clear · Menu: voice reply / dismiss',
-    MAX_TEXT_CHARS,
-  )
+  const head = `${detailHeader(msg)}\n\n`
+  const foot = '\n\nPress: mark read · Double-press: back and clear · Menu: voice reply / dismiss'
+  // The tidy message gets what the note, the header, and the footer leave of the page limit.
+  const room = MAX_TEXT_CHARS - note.length - head.length - foot.length
+  const body = `${note}${head}${clip(tidyText(msg.text) || '(no text)', room)}${foot}`
   return new CreateStartUpPageContainer({
     containerTotalNum: 1,
     textObject: [

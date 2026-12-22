@@ -30,6 +30,19 @@ Fixes from that test are in code, not yet pushed/retested — see below.**
   (tap, then long-press) = Dismiss, Mark read, Reply by voice, Refresh,
   Back (clears), My day. "My day" keeps the message. Replies use voice only. The app has no
   scripted quick replies.
+- **Tidy message text** (v0.5.1): the glasses show cleaned text. The
+  cleanup lives in `src/slackText.ts` and changes only what you see.
+  The stored message and any reply stay the same. It removes divider
+  lines, extra blank lines, emoji, and `:shortcodes:`. It unwraps
+  `*bold*`, `_italic_`, `~strike~`, and backticks. It turns Slack
+  tokens into plain text, so `<@U1|sam>` is `@sam` and
+  `<https://example.com/a|Docs>` is `Docs`. Each list line reads
+  `#channel · Sender: preview`, for example
+  `#credit-karma · Keith: a few Sprint 50 updates…`. A direct message
+  shows `DM` in place of the channel. The preview drops a leading
+  greeting such as `Hey Team,`. The line is cut to 63 bytes. The detail
+  page starts with `#channel · Sender full name · time`, then a blank
+  line, then the cleaned message.
 - **Phone page** (`index.html` in the Even app WebView): reply-key
   entry, refresh, and typed reply to the message open on the glasses.
 - Polls the inbox every 60s; retries after 15s on failure (Render
