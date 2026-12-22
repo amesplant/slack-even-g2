@@ -38,10 +38,13 @@
 //   Teamwork comment through the server. Double-press cancels.
 //
 // Every text page that shows directions ends the same way: the body, a
-// blank line, a rule line of hyphens, then one direction on each line.
-// A status line, such as "Updated 6:47a", sits above the rule. The page
-// builders cut only the body. They never cut the rule or the directions.
-// src/directions.ts holds the rule and the helpers.
+// rule line of hyphens, then one direction on each line. There is no
+// blank line before the rule. A status line, such as "Updated 6:47a",
+// sits above the rule on the My day pages. The Teamwork request page and
+// the project page show no update time, to leave room for the body. The
+// page builders cut only the body. They never cut the rule or the
+// directions. src/directions.ts holds the rule and the helpers.
+//
 // Hours and requests load together at launch and on Refresh. A press in a
 // detail view reloads only that view's data. The inbox keeps its own 60 second poll. The last answer is
 // cached under 'dayCache', so the dashboard draws before the network
@@ -481,10 +484,13 @@ function dayPageText(body: string): string {
   return pageWithDirections(body, DAY_PAGE_DIRECTIONS, MAX_TEXT_CHARS, dayPageStatus())
 }
 
+// The project page is the longest My day page, so it shows no update time.
+// A notice, when there is one, sits above the rule.
 function dayDetailPage(): CreateStartUpPageContainer {
   const row = dayData?.rows.find((r) => r.id === dayDetailId)
   if (!dayData || !row) return dayEmptyPage()
-  return dayTextPage(dayPageText(detailLines(row, dayData).join('\n')))
+  const body = detailLines(row, dayData).join('\n')
+  return dayTextPage(pageWithDirections(body, DAY_PAGE_DIRECTIONS, MAX_TEXT_CHARS, dayNotice ? [dayNotice] : []))
 }
 
 function dayPlanPage(): CreateStartUpPageContainer {
@@ -560,25 +566,20 @@ function requestsEmptyPage(): CreateStartUpPageContainer {
   return dayTextPage(`No data yet. Press to retry.${requestsError ? `\n\n${requestsError}` : ''}`)
 }
 
-// The status lines of the request detail page, above the rule: the update
-// time, and a notice when there is one.
-function requestsPageStatus(): string[] {
-  const lines = [requestsFooterRightText()]
-  if (dayNotice) lines.push(dayNotice)
-  return lines
-}
-
 // The whole request detail page stays within this many characters.
 const REQUEST_PAGE_MAX_CHARS = 900
 
 function requestDetailPage(): CreateStartUpPageContainer {
   const item = requestsData?.items.find((i) => i.id === requestDetailId)
   if (!requestsData || !item) return requestsEmptyPage()
-  const note = detailNote ? `${detailNote}\n\n` : ''
-  // The comment gets what the note, the status lines, the rule, and the directions leave of the page limit.
+  // An error note or a notice, such as "Posted to Teamwork", is the top line.
+  // The page shows no update time, to leave room for the comment.
+  const notes = [detailNote, dayNotice].filter((n) => n !== '')
+  const note = notes.length > 0 ? `${notes.join('\n')}\n\n` : ''
+  // The comment gets what the note, the head, the rule, and the directions leave of the page limit.
   const room = REQUEST_PAGE_MAX_CHARS - note.length
   return dayTextPage(
-    note + requestDetailLines(item, room, dayData?.timeZone, requestsPageStatus()).join('\n'),
+    note + requestDetailLines(item, room, dayData?.timeZone).join('\n'),
     requestMenuObject(),
   )
 }

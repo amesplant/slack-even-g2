@@ -190,7 +190,6 @@ export const SLACK_CONFIRM_DIRECTIONS = ['Press: send', 'Double-press: cancel']
 //   "#credit-karma · Keith Smith · 2:19 PM"
 //   (blank)
 //   the tidy message
-//   (blank)
 //   a rule line of hyphens
 //   Press: mark read
 //   Double-press: back and clear

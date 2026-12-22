@@ -202,31 +202,36 @@ function clipLine(text: string, max: number): string {
 // The directions of the request detail page, one for each line.
 export const DETAIL_DIRECTIONS = ['Press: refresh', 'Tap, hold: menu', 'Double-press: back']
 
+// The head lines of the request detail page stay within this many characters,
+// so that each one takes one line on the glasses.
+const DETAIL_HEAD_CHARS = 40
+const DETAIL_PROJECT_CHARS = 18
+
 // The text page for one request. The lines are:
-//   Project · Name · Dec 16
-//   Task: <task title>
-//   (blank)
+//   Project · <task title>
+//   Name · Dec 16
 //   the comment, wrapped at about 40 characters
-//   (blank)
-//   the status lines, for example "Updated 6:47a"
 //   a rule line of hyphens
 //   Press: refresh
 //   Tap, hold: menu
 //   Double-press: back
+// The head is two lines and the footer is four, so a screen of about nine
+// lines keeps three for the comment. The page shows no update time.
 // The whole page, with a newline between lines, never passes maxChars.
 // Only the comment is cut. A comment that does not fit ends with "…".
-// The status lines, the rule, and the directions always stay whole.
+// The rule and the directions always stay whole.
 export function requestDetailLines(
   item: Pick<TeamworkRequest, 'project' | 'task' | 'from' | 'at' | 'text'>,
   maxChars = 900,
   timeZone = 'UTC',
-  status: string[] = [],
 ): string[] {
-  const meta = clipLine([flat(item.project), flat(item.from), shortDate(item.at, timeZone) ?? ''].filter(Boolean).join(' · '), 60)
-  const head = [meta, clipLine(`Task: ${item.task}`, 80), '']
-  const footer = directionsLines(DETAIL_DIRECTIONS, status)
+  const project = clipLine(item.project, DETAIL_PROJECT_CHARS)
+  const first = clipLine([project, flat(item.task)].filter(Boolean).join(' · '), DETAIL_HEAD_CHARS)
+  const second = clipLine([flat(item.from), shortDate(item.at, timeZone) ?? ''].filter(Boolean).join(' · '), DETAIL_HEAD_CHARS)
+  const head = [first, second].filter((line) => line !== '')
+  const footer = directionsLines(DETAIL_DIRECTIONS)
   // Room for the comment: the page, minus the head, the footer, and their newlines.
-  const fixed = head.join('\n').length + 1 + footer.join('\n').length + 1
+  const fixed = (head.length > 0 ? head.join('\n').length + 1 : 0) + footer.join('\n').length + 1
   const room = maxChars - fixed
   const wrapped = wrapText(item.text.trim()).join('\n')
   let body = wrapped === '' ? '(no text)' : wrapped
@@ -275,14 +280,14 @@ function moreLabel(n: number): string {
 //   Reply to Haley on "Table scroll on phones":
 //   (blank)
 //   the transcript
-//   (blank)
 //   a rule line of hyphens
 //   Press: post
 //   Double-press: cancel
-// The page never passes maxChars. The rule and the directions always stay whole. A transcript over CONFIRM_SHOW_CHARS
-// characters is cut there and ends with "… (N more characters)". N is the
-// number of characters that the page leaves out. The cut changes only the
-// page. The caller sends the whole transcript to the server.
+// The page never passes maxChars. The rule and the directions always
+// stay whole. A transcript over CONFIRM_SHOW_CHARS characters is cut
+// there and ends with "… (N more characters)". N is the number of
+// characters that the page leaves out. The cut changes only the page.
+// The caller sends the whole transcript to the server.
 export function teamworkConfirmText(
   item: Pick<TeamworkRequest, 'task' | 'from'>,
   transcript: string,

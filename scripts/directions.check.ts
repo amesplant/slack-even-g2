@@ -11,6 +11,7 @@ import {
   cutText,
   directionsBlock,
   directionsFooter,
+  directionsLines,
   HR_LINE,
   HR_STYLE,
   HR_STYLES,
@@ -84,9 +85,10 @@ test('directionsBlock gives the rule, then one line for each direction in order'
   assert.deepEqual(lines, [RULE, 'One', 'Two'])
 })
 
-test('directionsFooter puts one blank line before the rule, and status lines above the rule', () => {
-  assert.equal(directionsFooter(['Press: refresh']), `\n\n${RULE}\nPress: refresh`)
-  assert.equal(directionsFooter(['Press: refresh'], ['Updated 6:47a']), `\n\nUpdated 6:47a\n${RULE}\nPress: refresh`)
+test('directionsFooter has no blank line before the rule, and puts status lines above the rule', () => {
+  assert.equal(directionsFooter(['Press: refresh']), `\n${RULE}\nPress: refresh`)
+  assert.equal(directionsFooter(['Press: refresh'], ['Updated 6:47a']), `\nUpdated 6:47a\n${RULE}\nPress: refresh`)
+  assert.deepEqual(directionsLines(['A', 'B']), [RULE, 'A', 'B'])
 })
 
 test('the direction lists keep the wording and hold one direction in each entry', () => {
@@ -112,16 +114,16 @@ test('pageWithDirections cuts only the body', () => {
   const page = pageWithDirections('x'.repeat(2000), ['Press: refresh'], 300, ['Updated 6:47a'])
   assert.ok(page.length <= 300, String(page.length))
   assertEndsWith(page, ['Press: refresh'])
-  assert.ok(page.includes(`…\n\nUpdated 6:47a\n${RULE}\n`))
-  assert.equal(pageWithDirections('Short', ['Press: refresh'], 300), `Short\n\n${RULE}\nPress: refresh`)
+  assert.ok(page.includes(`…\nUpdated 6:47a\n${RULE}\n`))
+  assert.equal(pageWithDirections('Short', ['Press: refresh'], 300), `Short\n${RULE}\nPress: refresh`)
   // A limit smaller than the footer leaves the whole footer and no body.
   assert.equal(pageWithDirections('Body', ['Press: refresh'], 10), `${RULE}\nPress: refresh`)
 })
 
-test('the Slack message page has the header, the message, a blank line, the rule, and three directions', () => {
+test('the Slack message page has the header, the message, the rule, and three directions, with no blank line before the rule', () => {
   assert.equal(
     slackDetailText(message(), '', MAX_TEXT_CHARS),
-    `#credit-karma · Keith Smith · 2:19 PM\n\nA few updates.\n\n${RULE}\nPress: mark read\nDouble-press: back and clear\nMenu: voice reply / dismiss`,
+    `#credit-karma · Keith Smith · 2:19 PM\n\nA few updates.\n${RULE}\nPress: mark read\nDouble-press: back and clear\nMenu: voice reply / dismiss`,
   )
   assert.ok(slackDetailText(message(), 'Sent', MAX_TEXT_CHARS).startsWith('Sent\n\n#credit-karma'))
 })
@@ -134,54 +136,59 @@ test('the Slack message page stays within the limit and keeps the directions for
         assert.ok(page.length <= MAX_TEXT_CHARS, `${page.length}`)
         assertEndsWith(page, SLACK_DETAIL_DIRECTIONS, 'Slack message page')
         assertOneDirectionPerLine(page, 'Slack message page')
+        assert.deepEqual(page.split('\n').slice(-4), [RULE, ...SLACK_DETAIL_DIRECTIONS], 'the footer is four lines')
       }
     }
   }
   const cut = slackDetailText(message({ text: LONG_WORDS }), '', MAX_TEXT_CHARS)
-  assert.ok(cut.includes('…\n\n' + RULE), 'a cut message ends with the ellipsis')
+  assert.ok(cut.includes('…\n' + RULE), 'a cut message ends with the ellipsis')
 })
 
 test('the recording page has two directions under the rule', () => {
   const page = recordingText(MAX_TEXT_CHARS)
-  assert.equal(page, `● Recording… speak now.\n\n${RULE}\nPress: stop and transcribe\nDouble-press: cancel`)
+  assert.equal(page, `● Recording… speak now.\n${RULE}\nPress: stop and transcribe\nDouble-press: cancel`)
   assert.ok(page.length <= MAX_TEXT_CHARS)
 })
 
 test('the send confirm page cuts only a long transcript and keeps the directions', () => {
   assert.equal(
     slackConfirmText('Sounds good.', MAX_TEXT_CHARS),
-    `Send this reply?\n\n“Sounds good.”\n\n${RULE}\nPress: send\nDouble-press: cancel`,
+    `Send this reply?\n\n“Sounds good.”\n${RULE}\nPress: send\nDouble-press: cancel`,
   )
   for (const transcript of ['y'.repeat(2000), LONG_WORDS, '😀'.repeat(2000), 'one\n\ntwo   three '.repeat(300)]) {
     const page = slackConfirmText(transcript, MAX_TEXT_CHARS)
     assert.ok(page.length <= MAX_TEXT_CHARS, `${page.length}`)
     assertEndsWith(page, SLACK_CONFIRM_DIRECTIONS, 'send confirm page')
-    assert.ok(page.includes('…”\n\n' + RULE), 'a cut transcript ends with the ellipsis inside the quotes')
+    assert.ok(page.includes('…”\n' + RULE), 'a cut transcript ends with the ellipsis inside the quotes')
   }
   assert.ok(slackConfirmText('one\n\ntwo   three', MAX_TEXT_CHARS).includes('“one two three”'))
 })
 
-test('the Teamwork request page keeps the status lines, the rule, and three directions after a long comment', () => {
+test('the Teamwork request page keeps the rule and three directions after a long comment', () => {
   for (const text of [LONG_WORDS.slice(0, 700), 'x'.repeat(700), 'abc def\n\n'.repeat(100)]) {
-    for (const status of [[], ['Updated 6:47a'], ['Updated 6:47a (old)', 'Posted to Teamwork']]) {
-      for (const room of [REQUEST_PAGE_MAX_CHARS, 800, 400]) {
-        const lines = requestDetailLines(request({ text, project: 'P'.repeat(100), task: 'T'.repeat(200), from: 'F'.repeat(50) }), room, 'UTC', status)
-        const page = lines.join('\n')
-        assert.ok(page.length <= room, `${room}: ${page.length}`)
-        assertEndsWith(page, DETAIL_DIRECTIONS, 'Teamwork request page')
-        assertOneDirectionPerLine(page, 'Teamwork request page')
-        // The status lines sit directly above the rule, after one blank line.
-        assert.deepEqual(lines.slice(-(status.length + 5)), ['', ...status, RULE, ...DETAIL_DIRECTIONS])
-      }
+    for (const room of [REQUEST_PAGE_MAX_CHARS, 800, 400]) {
+      const lines = requestDetailLines(request({ text, project: 'P'.repeat(100), task: 'T'.repeat(200), from: 'F'.repeat(50) }), room, 'UTC')
+      const page = lines.join('\n')
+      assert.ok(page.length <= room, `${room}: ${page.length}`)
+      assertEndsWith(page, DETAIL_DIRECTIONS, 'Teamwork request page')
+      assertOneDirectionPerLine(page, 'Teamwork request page')
+      assert.deepEqual(lines.slice(-4), [RULE, ...DETAIL_DIRECTIONS], 'the footer is four lines')
+      assert.ok(lines[0].length <= 40 && lines[1].length <= 40, 'each head line is one display line')
+      assert.ok(!page.includes('Updated'), 'the page shows no update time')
+      // The rule follows the comment directly.
+      assert.notEqual(lines.at(-5), '')
     }
   }
 })
 
-test('the Teamwork request page example reads as the user asked', () => {
+test('the Teamwork request page has a two line head, then the comment, then the footer', () => {
   assert.equal(
-    requestDetailLines(request(), 900, 'UTC', ['Updated 6:47a']).join('\n'),
-    `Credit Karma · Haley · Dec 16\nTask: Table scroll on phones\n\nCan you answer?\n\nUpdated 6:47a\n${RULE}\nPress: refresh\nTap, hold: menu\nDouble-press: back`,
+    requestDetailLines(request(), 900, 'UTC').join('\n'),
+    `Credit Karma · Table scroll on phones\nHaley · Dec 16\nCan you answer?\n${RULE}\nPress: refresh\nTap, hold: menu\nDouble-press: back`,
   )
+  // With a comment of three lines, the page has 2 + 3 + 4 = 9 lines.
+  const three = requestDetailLines(request({ text: 'one\ntwo\nthree' }), 900, 'UTC')
+  assert.equal(three.length, 9)
 })
 
 test('the Teamwork confirm page keeps the directions for a 2000 character transcript', () => {
@@ -190,11 +197,11 @@ test('the Teamwork confirm page keeps the directions for a 2000 character transc
     assert.ok(page.length <= CONFIRM_MAX_CHARS, `${page.length}`)
     assertEndsWith(page, CONFIRM_DIRECTIONS, 'Teamwork confirm page')
     assertOneDirectionPerLine(page, 'Teamwork confirm page')
-    assert.ok(page.includes('more characters)\n\n' + RULE))
+    assert.ok(page.includes('more characters)\n' + RULE))
   }
   assert.equal(
     teamworkConfirmText({ task: 'Table scroll on phones', from: 'Haley' }, "Let's stack the columns on phones."),
-    `Reply to Haley on "Table scroll on phones":\n\nLet's stack the columns on phones.\n\n${RULE}\nPress: post\nDouble-press: cancel`,
+    `Reply to Haley on "Table scroll on phones":\n\nLet's stack the columns on phones.\n${RULE}\nPress: post\nDouble-press: cancel`,
   )
 })
 
@@ -213,7 +220,7 @@ test('My day pages keep the rule and the direction when the lines use the room t
   for (const body of [plan, reply]) {
     const page = pageWithDirections(body, ['Press: refresh'], MAX_TEXT_CHARS, status)
     assert.ok(page.length <= MAX_TEXT_CHARS, String(page.length))
-    assert.equal(page, `${body}\n\n${status.join('\n')}\n${RULE}\nPress: refresh`, 'the body is not cut at all')
+    assert.equal(page, `${body}\n${status.join('\n')}\n${RULE}\nPress: refresh`, 'the body is not cut at all')
   }
 })
 

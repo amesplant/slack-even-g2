@@ -1,9 +1,10 @@
 // The button directions at the bottom of a text page.
 //
-// A page ends with a rule line, then one direction on each line:
+// A page ends with a rule line, then one direction on each line. The rule
+// alone separates the body from the directions. There is no blank line
+// before it:
 //
 //   the message
-//
 //   --------------------------------
 //   Press: mark read
 //   Double-press: back and clear
@@ -32,14 +33,14 @@ export function directionsBlock(directions: string[]): string {
   return [HR_LINE, ...directions].join('\n')
 }
 
-// The lines that follow the body: a blank line, the lines in `above`
-// (for example the update time), the rule, and the directions.
+// The lines that follow the body: the lines in `above` (for example the
+// update time), the rule, and the directions.
 export function directionsLines(directions: string[], above: string[] = []): string[] {
-  return ['', ...above, HR_LINE, ...directions]
+  return [...above, HR_LINE, ...directions]
 }
 
-// The same lines as one text. It starts with two line breaks, so that
-// it joins the end of the body directly.
+// The same lines as one text. It starts with a line break, so that it
+// joins the end of the body.
 export function directionsFooter(directions: string[], above: string[] = []): string {
   return `\n${directionsLines(directions, above).join('\n')}`
 }
@@ -61,5 +62,5 @@ export function pageWithDirections(
 ): string {
   const footer = directionsFooter(directions, above)
   const cut = cutText(body, maxChars - footer.length)
-  return cut === '' ? footer.slice(2) : cut + footer
+  return cut === '' ? footer.slice(1) : cut + footer
 }

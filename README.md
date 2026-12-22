@@ -50,7 +50,6 @@ Fixes from that test are in code, not yet pushed/retested — see below.**
 
   ```
   the message
-
   --------------------------------
   Press: mark read
   Double-press: back and clear
@@ -62,9 +61,11 @@ Fixes from that test are in code, not yet pushed/retested — see below.**
   box-drawing characters. Change `HR_STYLE` to `'box'` to use it. The
   box style is untested on the glasses, because the font may lack the
   character. Only the message, the comment, or the transcript is cut when
-  a page is too long. The rule and the directions always stay whole. A
-  status line, such as `Updated 6:47a`, sits on its own line above the
-  rule. The pages that use the layout are the Slack message, the
+  a page is too long. The rule and the directions always stay whole. No
+  blank line sits before the rule. Today's plan and Needs reply keep a
+  status line, such as `Updated 6:47a`, on its own line above the rule.
+  The Teamwork request page and the project page show no update time, to
+  leave room for the body. The pages that use the layout are the Slack message, the
   recording page, the send confirm page, the Teamwork request detail, the
   Teamwork confirm page, project detail, today's plan, and meetings to
   reply to. The native list pages show no directions and did not change.
@@ -243,13 +244,17 @@ Each item reads `Project: Title · Name · 5d`. The age is `today`,
 shrinks first, then the project name. The oldest request is first. With
 no requests, the list reads `Nothing waiting on you.`
 
-**The detail page.** Press on an item opens its page. The page shows the
-project, the sender, and the date, then the task title, then the comment
-wrapped at about 40 characters. A long comment is cut with `…`. Below
-the comment come a blank line, the update time, a rule line, and three
+**The detail page.** Press on an item opens its page. The head has two
+lines. The first line is the project and the task title, for example
+`Credit Karma · Table scroll on phones`. The second line is the sender
+and the date, for example `Haley · Dec 16`. Each head line is cut at 40
+characters. The comment follows, wrapped at about 40 characters. A long
+comment is cut with `…`. Below the comment come a rule line and three
 directions on their own lines: `Press: refresh`, `Tap, hold: menu`, and
-`Double-press: back`. The cut never touches the rule or the directions.
-Tap, then long-press, opens a menu with two items: `Reply by voice` and
+`Double-press: back`. The footer is four lines, so a screen of about nine
+lines keeps three for the comment. The page shows no update time. A
+notice, such as `Posted to Teamwork`, or an error note is the top line.
+The cut never touches the rule or the directions. Tap, then long-press, opens a menu with two items: `Reply by voice` and
 `Back to list`. The page never passes 900 characters.
 
 **Gestures.**
@@ -297,7 +302,6 @@ the Teamwork task, under your name. Nothing posts before you confirm it.
    Reply to Haley on "Table scroll on phones":
 
    Let's stack the columns on phones. I will update the task today.
-
    --------------------------------
    Press: post
    Double-press: cancel

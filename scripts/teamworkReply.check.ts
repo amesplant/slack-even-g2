@@ -33,7 +33,7 @@ test('the confirm page has the sender, the task, the transcript, the rule, and t
   assert.equal(
     teamworkConfirmText(item(), TWO_SENTENCES),
     'Reply to Haley on "Table scroll on phones":\n\n' +
-      "Let's stack the columns on phones. I will update the task today.\n\n" +
+      "Let's stack the columns on phones. I will update the task today.\n" +
       '--------------------------------\n' +
       'Press: post\n' +
       'Double-press: cancel',
@@ -64,14 +64,14 @@ test('the confirm page cuts a task title at 30 characters', () => {
 test('a transcript of 600 characters or fewer is shown whole', () => {
   const text = 'a'.repeat(CONFIRM_SHOW_CHARS)
   const page = teamworkConfirmText(item(), text)
-  assert.ok(page.includes(`\n\n${text}\n\n${'-'.repeat(32)}\n`))
+  assert.ok(page.includes(`\n\n${text}\n${'-'.repeat(32)}\n`))
   assert.ok(!page.includes('more character'))
 })
 
 test('a transcript over 600 characters is cut and says how many characters are left out', () => {
   const text = 'b'.repeat(2000)
   const page = teamworkConfirmText(item(), text)
-  assert.ok(page.includes(`\n\n${'b'.repeat(600)}… (1400 more characters)\n\n`))
+  assert.ok(page.includes(`\n\n${'b'.repeat(600)}… (1400 more characters)\n${'-'.repeat(32)}\n`))
   assert.ok(page.endsWith('Press: post\nDouble-press: cancel'))
   assert.ok(page.length <= CONFIRM_MAX_CHARS, String(page.length))
   assert.ok(teamworkConfirmText(item(), 'c'.repeat(601)).includes('… (1 more character)'))
@@ -103,7 +103,7 @@ test('the confirm page never passes 900 characters', () => {
 })
 
 test('the confirm page shows a transcript on one flat paragraph', () => {
-  assert.ok(teamworkConfirmText(item(), 'one\n\ntwo   three').includes('\n\none two three\n\n'))
+  assert.ok(teamworkConfirmText(item(), 'one\n\ntwo   three').includes('\n\none two three\n'))
 })
 
 test('the error messages are plain for each server status', () => {
