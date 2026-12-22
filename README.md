@@ -43,6 +43,32 @@ Fixes from that test are in code, not yet pushed/retested — see below.**
   greeting such as `Hey Team,`. The line is cut to 63 bytes. The detail
   page starts with `#channel · Sender full name · time`, then a blank
   line, then the cleaned message.
+- **Directions on their own lines** (v0.5.2): every text page that shows
+  button directions ends with a rule line, then one direction on each
+  line. Before, the directions shared one line and a ` · ` separated
+  them. The Slack message page now ends like this:
+
+  ```
+  the message
+  --------------------------------
+  Press: mark read
+  Double-press: back and clear
+  Menu: voice reply / dismiss
+  ```
+
+  The rule is 32 plain hyphens. The constant `HR_LINE` in
+  `src/directions.ts` holds it. The same file has a second style, 32
+  box-drawing characters. Change `HR_STYLE` to `'box'` to use it. The
+  box style is untested on the glasses, because the font may lack the
+  character. Only the message, the comment, or the transcript is cut when
+  a page is too long. The rule and the directions always stay whole. No
+  blank line sits before the rule. Today's plan and Needs reply keep a
+  status line, such as `Updated 6:47a`, on its own line above the rule.
+  The Teamwork request page and the project page show no update time, to
+  leave room for the body. The pages that use the layout are the Slack message, the
+  recording page, the send confirm page, the Teamwork request detail, the
+  Teamwork confirm page, project detail, today's plan, and meetings to
+  reply to. The native list pages show no directions and did not change.
 - **Phone page** (`index.html` in the Even app WebView): reply-key
   entry, refresh, and typed reply to the message open on the glasses.
 - Polls the inbox every 60s; retries after 15s on failure (Render
@@ -218,13 +244,18 @@ Each item reads `Project: Title · Name · 5d`. The age is `today`,
 shrinks first, then the project name. The oldest request is first. With
 no requests, the list reads `Nothing waiting on you.`
 
-**The detail page.** Press on an item opens its page. The page shows the
-project, the sender, and the date, then the task title, then the comment
-wrapped at about 40 characters. A long comment is cut with `…`. The last
-line is `Tap, hold: menu · Double-press: back`. The page also shows the
-update time and `Press: refresh`. Tap, then long-press, opens a menu with
-two items: `Reply by voice` and `Back to list`. The page never passes 900
-characters.
+**The detail page.** Press on an item opens its page. The head has two
+lines. The first line is the project and the task title, for example
+`Credit Karma · Table scroll on phones`. The second line is the sender
+and the date, for example `Haley · Dec 16`. Each head line is cut at 40
+characters. The comment follows, wrapped at about 40 characters. A long
+comment is cut with `…`. Below the comment come a rule line and three
+directions on their own lines: `Press: refresh`, `Tap, hold: menu`, and
+`Double-press: back`. The footer is four lines, so a screen of about nine
+lines keeps three for the comment. The page shows no update time. A
+notice, such as `Posted to Teamwork`, or an error note is the top line.
+The cut never touches the rule or the directions. Tap, then long-press, opens a menu with two items: `Reply by voice` and
+`Back to list`. The page never passes 900 characters.
 
 **Gestures.**
 
@@ -271,8 +302,9 @@ the Teamwork task, under your name. Nothing posts before you confirm it.
    Reply to Haley on "Table scroll on phones":
 
    Let's stack the columns on phones. I will update the task today.
-
-   Press: post · Double-press: cancel
+   --------------------------------
+   Press: post
+   Double-press: cancel
    ```
 
 4. Press to post. Double-press to cancel. A cancel posts nothing and
@@ -283,7 +315,8 @@ The page shows the first name of the sender and at most 30 characters of
 the task title. The page never passes 900 characters. The glasses can
 show only part of a long text. When the transcript is longer than 600
 characters, the page shows the first 600 and then `… (N more characters)`.
-The app still sends the whole text. The server accepts 1 to 2000
+The rule and the two directions always stay whole. The app still sends the
+whole text. The server accepts 1 to 2000
 characters, and a recording lasts 30 seconds at most.
 
 **After the reply posts.** The app shows `Posted to Teamwork` in the

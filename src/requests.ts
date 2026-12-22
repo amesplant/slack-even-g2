@@ -10,6 +10,7 @@
 // that Node can load this file directly.
 
 import { byteLength, fitBytes, MAX_ITEM_BYTES } from './day.ts'
+import { directionsFooter, directionsLines } from './directions.ts'
 
 export interface TeamworkRequest {
   id: string
@@ -198,25 +199,39 @@ function clipLine(text: string, max: number): string {
   return chars.length <= max ? chars.join('') : chars.slice(0, max - 1).join('').trimEnd() + '…'
 }
 
-export const DETAIL_HINT = 'Tap, hold: menu · Double-press: back'
+// The directions of the request detail page, one for each line.
+export const DETAIL_DIRECTIONS = ['Press: refresh', 'Tap, hold: menu', 'Double-press: back']
+
+// The head lines of the request detail page stay within this many characters,
+// so that each one takes one line on the glasses.
+const DETAIL_HEAD_CHARS = 40
+const DETAIL_PROJECT_CHARS = 18
 
 // The text page for one request. The lines are:
-//   Project · Name · Dec 16
-//   Task: <task title>
-//   (blank)
+//   Project · <task title>
+//   Name · Dec 16
 //   the comment, wrapped at about 40 characters
-//   Tap, hold: menu · Double-press: back
+//   a rule line of hyphens
+//   Press: refresh
+//   Tap, hold: menu
+//   Double-press: back
+// The head is two lines and the footer is four, so a screen of about nine
+// lines keeps three for the comment. The page shows no update time.
 // The whole page, with a newline between lines, never passes maxChars.
-// A comment that does not fit is cut, and the last character is "…".
+// Only the comment is cut. A comment that does not fit ends with "…".
+// The rule and the directions always stay whole.
 export function requestDetailLines(
   item: Pick<TeamworkRequest, 'project' | 'task' | 'from' | 'at' | 'text'>,
   maxChars = 900,
   timeZone = 'UTC',
 ): string[] {
-  const meta = clipLine([flat(item.project), flat(item.from), shortDate(item.at, timeZone) ?? ''].filter(Boolean).join(' · '), 60)
-  const head = [meta, clipLine(`Task: ${item.task}`, 80), '']
-  // Room for the comment: the page, minus the other lines and their newlines.
-  const fixed = head.join('\n').length + 1 + DETAIL_HINT.length + 1
+  const project = clipLine(item.project, DETAIL_PROJECT_CHARS)
+  const first = clipLine([project, flat(item.task)].filter(Boolean).join(' · '), DETAIL_HEAD_CHARS)
+  const second = clipLine([flat(item.from), shortDate(item.at, timeZone) ?? ''].filter(Boolean).join(' · '), DETAIL_HEAD_CHARS)
+  const head = [first, second].filter((line) => line !== '')
+  const footer = directionsLines(DETAIL_DIRECTIONS)
+  // Room for the comment: the page, minus the head, the footer, and their newlines.
+  const fixed = (head.length > 0 ? head.join('\n').length + 1 : 0) + footer.join('\n').length + 1
   const room = maxChars - fixed
   const wrapped = wrapText(item.text.trim()).join('\n')
   let body = wrapped === '' ? '(no text)' : wrapped
@@ -230,7 +245,7 @@ export function requestDetailLines(
       body = cut.trimEnd() + '…'
     }
   }
-  return [...head, ...(body === '' ? [] : body.split('\n')), DETAIL_HINT]
+  return [...head, ...(body === '' ? [] : body.split('\n')), ...footer]
 }
 
 // ---- Reply by voice ----
@@ -246,7 +261,8 @@ export const CONFIRM_MAX_CHARS = 900
 // The glasses can show only part of a long text. The confirm page cuts a
 // transcript after this many characters. The app still sends the whole text.
 export const CONFIRM_SHOW_CHARS = 600
-export const CONFIRM_HINT = 'Press: post · Double-press: cancel'
+// The directions of the confirm page, one for each line.
+export const CONFIRM_DIRECTIONS = ['Press: post', 'Double-press: cancel']
 const CONFIRM_TITLE_CHARS = 30
 const CONFIRM_NAME_CHARS = 20
 
@@ -264,12 +280,14 @@ function moreLabel(n: number): string {
 //   Reply to Haley on "Table scroll on phones":
 //   (blank)
 //   the transcript
-//   (blank)
-//   Press: post · Double-press: cancel
-// The page never passes maxChars. A transcript over CONFIRM_SHOW_CHARS
-// characters is cut there and ends with "… (N more characters)". N is the
-// number of characters that the page leaves out. The cut changes only the
-// page. The caller sends the whole transcript to the server.
+//   a rule line of hyphens
+//   Press: post
+//   Double-press: cancel
+// The page never passes maxChars. The rule and the directions always
+// stay whole. A transcript over CONFIRM_SHOW_CHARS characters is cut
+// there and ends with "… (N more characters)". N is the number of
+// characters that the page leaves out. The cut changes only the page.
+// The caller sends the whole transcript to the server.
 export function teamworkConfirmText(
   item: Pick<TeamworkRequest, 'task' | 'from'>,
   transcript: string,
@@ -282,7 +300,7 @@ export function teamworkConfirmText(
       chars.length <= limit
         ? chars.join('')
         : `${chars.slice(0, limit).join('').trimEnd()}… (${moreLabel(chars.length - limit)})`
-    return `${head}\n\n${body}\n\n${CONFIRM_HINT}`
+    return `${head}\n\n${body}${directionsFooter(CONFIRM_DIRECTIONS)}`
   }
   let limit = CONFIRM_SHOW_CHARS
   let page = build(limit)

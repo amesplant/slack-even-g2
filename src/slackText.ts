@@ -3,8 +3,11 @@
 // emoji, divider lines, and extra blank space. They change what the
 // glasses show. They never change the message that the app stores or
 // the reply that the app sends.
+// The end of the file builds the three Slack text pages that show
+// directions: the message, the recording page, and the send confirm page.
 
 import { fitBytes, MAX_ITEM_BYTES } from './day.ts'
+import { cutText, directionsFooter, pageWithDirections } from './directions.ts'
 
 // A divider line is only dividing characters, three or more, with optional spaces.
 const DIVIDER_LINE = /^(?:[-=_*~#\u2500-\u257F]\s*){3,}$/
@@ -171,4 +174,50 @@ export function listLine(msg: SenderFields & { text: string }, maxBytes = MAX_IT
 // "#credit-karma · Keith Smith · 2:19 PM", the first line of the detail page.
 export function detailHeader(msg: SenderFields & { time: string }): string {
   return [channelLabel(msg), msg.author.trim(), msg.time.trim()].filter((part) => part !== '').join(' · ')
+}
+
+// ---- Text pages with directions ----
+
+// The directions of the message page, one for each line.
+export const SLACK_DETAIL_DIRECTIONS = ['Press: mark read', 'Double-press: back and clear', 'Menu: voice reply / dismiss']
+// The directions of the page that shows while the app records, one for each line.
+export const RECORDING_DIRECTIONS = ['Press: stop and transcribe', 'Double-press: cancel']
+// The directions of the page that asks to send a Slack reply, one for each line.
+export const SLACK_CONFIRM_DIRECTIONS = ['Press: send', 'Double-press: cancel']
+
+// The message page. The lines are:
+//   the note, then a blank line (only when there is a note)
+//   "#credit-karma · Keith Smith · 2:19 PM"
+//   (blank)
+//   the tidy message
+//   a rule line of hyphens
+//   Press: mark read
+//   Double-press: back and clear
+//   Menu: voice reply / dismiss
+// The page never passes maxChars. Only the message is cut, and a cut
+// message ends with "…". The rule and the directions always stay whole.
+export function slackDetailText(
+  msg: SenderFields & { time: string; text: string },
+  note: string,
+  maxChars: number,
+): string {
+  const top = `${note ? `${note}\n\n` : ''}${detailHeader(msg)}\n\n`
+  const footer = directionsFooter(SLACK_DETAIL_DIRECTIONS)
+  return `${top}${cutText(tidyText(msg.text) || '(no text)', maxChars - top.length - footer.length)}${footer}`
+}
+
+// The page that shows while the app records.
+export function recordingText(maxChars: number): string {
+  return pageWithDirections('● Recording… speak now.', RECORDING_DIRECTIONS, maxChars)
+}
+
+// The page that asks to send a Slack reply. The page never passes
+// maxChars. Only the transcript is cut. The caller sends the whole
+// transcript, not the cut one.
+export function slackConfirmText(transcript: string, maxChars: number): string {
+  const top = 'Send this reply?\n\n“'
+  const end = '”'
+  const footer = directionsFooter(SLACK_CONFIRM_DIRECTIONS)
+  const flat = transcript.replace(/\s+/g, ' ').trim()
+  return `${top}${cutText(flat, maxChars - top.length - end.length - footer.length)}${end}${footer}`
 }

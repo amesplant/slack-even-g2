@@ -5,10 +5,10 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { byteLength } from '../src/day.ts'
 import {
-  CONFIRM_HINT,
+  CONFIRM_DIRECTIONS,
   CONFIRM_MAX_CHARS,
   CONFIRM_SHOW_CHARS,
-  DETAIL_HINT,
+  DETAIL_DIRECTIONS,
   removeRequest,
   replyErrorMessage,
   replyNeedsRefresh,
@@ -29,14 +29,16 @@ function item(over: Partial<TeamworkRequest> = {}): TeamworkRequest {
 
 const TWO_SENTENCES = "Let's stack the columns on phones. I will update the task today."
 
-test('the confirm page has the sender, the task, the transcript, and the hint', () => {
+test('the confirm page has the sender, the task, the transcript, the rule, and the directions', () => {
   assert.equal(
     teamworkConfirmText(item(), TWO_SENTENCES),
     'Reply to Haley on "Table scroll on phones":\n\n' +
-      "Let's stack the columns on phones. I will update the task today.\n\n" +
-      'Press: post · Double-press: cancel',
+      "Let's stack the columns on phones. I will update the task today.\n" +
+      '--------------------------------\n' +
+      'Press: post\n' +
+      'Double-press: cancel',
   )
-  assert.equal(CONFIRM_HINT, 'Press: post · Double-press: cancel')
+  assert.deepEqual(CONFIRM_DIRECTIONS, ['Press: post', 'Double-press: cancel'])
   assert.equal(teamworkConfirmText(item(), MOCK_VOICE_TRANSCRIPT), teamworkConfirmText(item(), TWO_SENTENCES))
 })
 
@@ -62,15 +64,15 @@ test('the confirm page cuts a task title at 30 characters', () => {
 test('a transcript of 600 characters or fewer is shown whole', () => {
   const text = 'a'.repeat(CONFIRM_SHOW_CHARS)
   const page = teamworkConfirmText(item(), text)
-  assert.ok(page.includes(`\n\n${text}\n\n`))
+  assert.ok(page.includes(`\n\n${text}\n${'-'.repeat(32)}\n`))
   assert.ok(!page.includes('more character'))
 })
 
 test('a transcript over 600 characters is cut and says how many characters are left out', () => {
   const text = 'b'.repeat(2000)
   const page = teamworkConfirmText(item(), text)
-  assert.ok(page.includes(`\n\n${'b'.repeat(600)}… (1400 more characters)\n\n`))
-  assert.ok(page.endsWith('Press: post · Double-press: cancel'))
+  assert.ok(page.includes(`\n\n${'b'.repeat(600)}… (1400 more characters)\n${'-'.repeat(32)}\n`))
+  assert.ok(page.endsWith('Press: post\nDouble-press: cancel'))
   assert.ok(page.length <= CONFIRM_MAX_CHARS, String(page.length))
   assert.ok(teamworkConfirmText(item(), 'c'.repeat(601)).includes('… (1 more character)'))
 })
@@ -92,7 +94,7 @@ test('the confirm page never passes 900 characters', () => {
       for (const from of names) {
         const page = teamworkConfirmText(item({ task, from }), transcript)
         assert.ok(page.length <= CONFIRM_MAX_CHARS, `${page.length}: ${transcript.slice(0, 12)}`)
-        assert.ok(page.endsWith(CONFIRM_HINT))
+        assert.ok(page.endsWith(`${'-'.repeat(32)}\n${CONFIRM_DIRECTIONS.join('\n')}`))
       }
     }
   }
@@ -101,7 +103,7 @@ test('the confirm page never passes 900 characters', () => {
 })
 
 test('the confirm page shows a transcript on one flat paragraph', () => {
-  assert.ok(teamworkConfirmText(item(), 'one\n\ntwo   three').includes('\n\none two three\n\n'))
+  assert.ok(teamworkConfirmText(item(), 'one\n\ntwo   three').includes('\n\none two three\n'))
 })
 
 test('the error messages are plain for each server status', () => {
@@ -163,15 +165,15 @@ test('the detail menu has Reply by voice, then Back to list, and each name fits 
   for (const name of REQUEST_MENU_NAMES) assert.ok(byteLength(name) < 63, name)
 })
 
-test('the detail page mentions the menu and stays within 900 characters', () => {
-  assert.equal(DETAIL_HINT, 'Tap, hold: menu · Double-press: back')
+test('the detail page lists its directions and stays within 900 characters', () => {
+  assert.deepEqual(DETAIL_DIRECTIONS, ['Press: refresh', 'Tap, hold: menu', 'Double-press: back'])
   const lines = requestDetailLines(item({ text: 'lorem ipsum '.repeat(80).slice(0, 700), project: 'P'.repeat(100), task: 'T'.repeat(200), from: 'F'.repeat(50) }))
-  assert.equal(lines.at(-1), DETAIL_HINT)
+  assert.deepEqual(lines.slice(-4), ['-'.repeat(32), ...DETAIL_DIRECTIONS])
   assert.ok(lines.join('\n').length <= 900)
-  // Room for a footer of two lines and a note is what main.ts takes off the limit.
+  // Room for a note is what main.ts takes off the limit.
   for (const room of [900, 800, 700, 500, 300]) {
     const page = requestDetailLines(item({ text: 'x'.repeat(700) }), room).join('\n')
     assert.ok(page.length <= room, `${room}: ${page.length}`)
-    assert.ok(page.endsWith(DETAIL_HINT))
+    assert.ok(page.endsWith(`${'-'.repeat(32)}\n${DETAIL_DIRECTIONS.join('\n')}`))
   }
 })

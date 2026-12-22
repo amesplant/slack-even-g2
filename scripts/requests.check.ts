@@ -165,18 +165,17 @@ test('wrapText wraps at the width, keeps paragraphs, and cuts long words', () =>
   assert.deepEqual(wrapText('', 40), [])
 })
 
-test('requestDetailLines has the meta line, task line, blank line, text, and hint', () => {
+test('requestDetailLines has a project and task line, a sender and date line, the text, the rule, and the directions', () => {
   const lines = requestDetailLines(item(), 900, 'America/Los_Angeles')
-  assert.equal(lines[0], 'Credit Karma · Haley · Dec 16')
-  assert.equal(lines[1], 'Task: Table scroll on phones')
-  assert.equal(lines[2], '')
-  assert.equal(lines[3], 'Can you answer?')
-  assert.equal(lines.at(-1), 'Tap, hold: menu · Double-press: back')
+  assert.equal(lines[0], 'Credit Karma · Table scroll on phones')
+  assert.equal(lines[1], 'Haley · Dec 16')
+  assert.equal(lines[2], 'Can you answer?')
+  assert.deepEqual(lines.slice(3), ['--------------------------------', 'Press: refresh', 'Tap, hold: menu', 'Double-press: back'])
 })
 
 test('requestDetailLines wraps the comment at about 40 characters', () => {
   const lines = requestDetailLines(MOCK_REQUESTS.items[0])
-  for (const line of lines.slice(3, -1)) assert.ok(line.length <= 40, line)
+  for (const line of lines.slice(2, -4)) assert.ok(line.length <= 40, line)
 })
 
 test('requestDetailLines stays within 900 characters for 700 characters of text', () => {
@@ -195,10 +194,10 @@ test('requestDetailLines stays within 900 characters for 700 characters of text'
   assert.ok(page.length <= 900, String(page.length))
 })
 
-test('requestDetailLines cuts a comment that does not fit with "…" and keeps the hint', () => {
+test('requestDetailLines cuts a comment that does not fit with "…" and keeps the directions', () => {
   const lines = requestDetailLines(item({ text: 'lorem ipsum dolor sit amet '.repeat(26).slice(0, 700) }), 300)
-  assert.equal(lines.at(-1), 'Tap, hold: menu · Double-press: back')
-  assert.ok(lines.at(-2)?.endsWith('…'))
+  assert.deepEqual(lines.slice(-4), ['--------------------------------', 'Press: refresh', 'Tap, hold: menu', 'Double-press: back'])
+  assert.ok(lines.at(-5)?.endsWith('…'))
   assert.ok(lines.join('\n').length <= 300)
   // A text that fits has no "…".
   assert.ok(!requestDetailLines(item()).join('\n').includes('…'))
@@ -207,17 +206,17 @@ test('requestDetailLines cuts a comment that does not fit with "…" and keeps t
 test('requestDetailLines handles an empty text and a bad date', () => {
   const empty = requestDetailLines(item({ text: '' }))
   assert.ok(empty.join('\n').length <= 900)
-  assert.equal(empty.at(-1), 'Tap, hold: menu · Double-press: back')
+  assert.deepEqual(empty.slice(-4), ['--------------------------------', 'Press: refresh', 'Tap, hold: menu', 'Double-press: back'])
   assert.ok(empty.includes('(no text)'))
-  assert.equal(requestDetailLines(item({ at: 'nope', text: '' }))[0], 'Credit Karma · Haley')
+  assert.equal(requestDetailLines(item({ at: 'nope', text: '' }))[1], 'Haley')
   assert.equal(requestDetailLines(item({ text: '   \n  ' })).includes('(no text)'), true)
 })
 
 test('requestDetailLines reads the date in the given time zone', () => {
   const late = item({ at: '2026-12-17T03:00:00Z' })
-  assert.equal(requestDetailLines(late, 900, 'UTC')[0], 'Credit Karma · Haley · Dec 17')
-  assert.equal(requestDetailLines(late, 900, 'America/Los_Angeles')[0], 'Credit Karma · Haley · Dec 16')
-  assert.equal(requestDetailLines(late, 900, 'Not/AZone')[0], 'Credit Karma · Haley · Dec 17')
+  assert.equal(requestDetailLines(late, 900, 'UTC')[1], 'Haley · Dec 17')
+  assert.equal(requestDetailLines(late, 900, 'America/Los_Angeles')[1], 'Haley · Dec 16')
+  assert.equal(requestDetailLines(late, 900, 'Not/AZone')[1], 'Haley · Dec 17')
 })
 
 test('headerLeft adds the meeting and Teamwork counts only when they are above 0', () => {
